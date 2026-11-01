@@ -24,6 +24,9 @@ KEEP = [
     "date", "time", "day_of_week", "road_type", "speed_limit",
     "light_conditions", "weather_conditions", "road_surface_conditions",
     "urban_or_rural_area", "junction_detail", "local_authority_ons_district",
+    # British National Grid, in metres - used by the clustering instead of
+    # lat/lon degrees, so that distances are uniform in both directions.
+    "location_easting_osgr", "location_northing_osgr",
 ]
 
 
@@ -40,8 +43,10 @@ def main() -> None:
     df = df.select(*cols)
 
     # numeric casts
-    for c in ("longitude", "latitude"):
-        df = df.withColumn(c, F.col(c).cast("double"))
+    for c in ("longitude", "latitude",
+              "location_easting_osgr", "location_northing_osgr"):
+        if c in df.columns:
+            df = df.withColumn(c, F.col(c).cast("double"))
     for c in ("accident_year", "accident_severity", "number_of_vehicles",
               "number_of_casualties", "day_of_week", "road_type", "speed_limit",
               "light_conditions", "weather_conditions", "road_surface_conditions",
@@ -83,6 +88,45 @@ def main() -> None:
 
     print(f"  {before:,} -> {after:,} rows ({before - after:,} dropped)")
     print(f"  written to {out.name}")
+
+    # Sanity checks. If the DfT changes a format or a code, we want the
+    # pipeline to fail here rather than hand wrong data to the next step.
+    clean = spark.read.parquet(str(out))
+    problems = []
+
+    if after == 0:
+        problems.append("no rows left after cleaning")
+
+    bad_sev = clean.filter(~F.col("accident_severity").isin([1, 2, 3])).count()
+    if bad_sev:
+        problems.append(f"{bad_sev:,} rows with severity outside 1-3")
+
+    bad_geo = clean.filter(
+        ~F.col("latitude").between(49.0, 61.0)
+        | ~F.col("longitude").between(-8.5, 2.0)
+    ).count()
+    if bad_geo:
+        problems.append(f"{bad_geo:,} rows outside the UK bounding box")
+
+    null_ts = clean.filter(F.col("accident_ts").isNull()).count()
+    if null_ts > after * 0.01:
+        problems.append(f"{null_ts:,} rows with no timestamp "
+                        f"({100 * null_ts / after:.1f}%) - check the date format")
+
+    if "location_easting_osgr" in clean.columns:
+        null_osgr = clean.filter(F.col("location_easting_osgr").isNull()).count()
+        if null_osgr > after * 0.01:
+            problems.append(f"{null_osgr:,} rows with no easting "
+                            f"({100 * null_osgr / after:.1f}%)")
+
+    if problems:
+        print("  CHECKS FAILED:")
+        for x in problems:
+            print(f"    - {x}")
+        spark.stop()
+        return 1
+
+    print("  checks passed")
     spark.stop()
 
 

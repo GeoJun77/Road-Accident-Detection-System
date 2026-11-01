@@ -13,3 +13,5 @@ matplotlib==3.9.2
 seaborn==0.13.2
 setuptools>=70.0.0
 pyarrow>=17.0.0
+setuptools>=70.0.0
+pyarrow>=17.0.0
