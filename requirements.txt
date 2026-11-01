@@ -1,0 +1,15 @@
+pyspark==3.5.3
+pandas==2.2.3
+numpy==1.26.4
+scikit-learn==1.5.2
+psycopg2-binary==2.9.10
+sqlalchemy==2.0.36
+geoalchemy2==0.16.0
+fastapi==0.115.5
+uvicorn[standard]==0.32.1
+python-dotenv==1.0.1
+jupyter==1.1.1
+matplotlib==3.9.2
+seaborn==0.13.2
+setuptools>=70.0.0
+pyarrow>=17.0.0
