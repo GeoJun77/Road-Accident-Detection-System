@@ -1,0 +1,92 @@
+{
+  "features": [
+    "road_type",
+    "light_conditions",
+    "weather_conditions",
+    "road_surface_conditions",
+    "urban_or_rural_area",
+    "junction_detail",
+    "speed_limit",
+    "day_of_week",
+    "season",
+    "number_of_vehicles",
+    "hour",
+    "month",
+    "is_weekend",
+    "is_night",
+    "is_rush_hour",
+    "has_motorcycle",
+    "has_bicycle",
+    "has_hgv",
+    "has_bus",
+    "pedestrian_involved",
+    "min_driver_age",
+    "avg_vehicle_age",
+    "young_driver"
+  ],
+  "scene_only": true,
+  "test_results": {
+    "Baseline: always 'slight'": {
+      "macro_F1": 0.2857,
+      "balanced_acc": 0.3333,
+      "recall_fatal": 0.0,
+      "recall_serious": 0.0,
+      "recall_slight": 1.0,
+      "AUC_serious_or_fatal": 0.5,
+      "AUC_fatal": 0.5,
+      "PR_AUC_fatal": 0.0146
+    },
+    "Logistic regression": {
+      "macro_F1": 0.3508,
+      "balanced_acc": 0.5098,
+      "recall_fatal": 0.6279,
+      "recall_serious": 0.3683,
+      "recall_slight": 0.5331,
+      "AUC_serious_or_fatal": 0.6459,
+      "AUC_fatal": 0.7847,
+      "PR_AUC_fatal": 0.0692
+    },
+    "Gradient boosting": {
+      "macro_F1": 0.3802,
+      "balanced_acc": 0.535,
+      "recall_fatal": 0.6122,
+      "recall_serious": 0.4108,
+      "recall_slight": 0.5819,
+      "AUC_serious_or_fatal": 0.6759,
+      "AUC_fatal": 0.8132,
+      "PR_AUC_fatal": 0.1016
+    }
+  },
+  "per_year": {
+    "2023": {
+      "actual_serious_or_fatal_%": 23.9395,
+      "predicted_serious_or_fatal_%": 48.681,
+      "AUC_serious_or_fatal": 0.6919,
+      "macro_F1": 0.3823
+    },
+    "2024": {
+      "actual_serious_or_fatal_%": 24.8387,
+      "predicted_serious_or_fatal_%": 47.9287,
+      "AUC_serious_or_fatal": 0.6724,
+      "macro_F1": 0.3769
+    },
+    "2025": {
+      "actual_serious_or_fatal_%": 26.2433,
+      "predicted_serious_or_fatal_%": 48.0935,
+      "AUC_serious_or_fatal": 0.6644,
+      "macro_F1": 0.3811
+    }
+  },
+  "top_features": {
+    "speed_limit": 0.0442,
+    "number_of_vehicles": 0.0289,
+    "has_motorcycle": 0.023,
+    "pedestrian_involved": 0.0199,
+    "min_driver_age": 0.0175,
+    "has_bicycle": 0.0174,
+    "urban_or_rural_area": 0.0113,
+    "has_hgv": 0.0103,
+    "young_driver": 0.0064,
+    "is_night": 0.0054
+  }
+}
