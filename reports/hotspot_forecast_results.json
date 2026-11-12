@@ -1,0 +1,48 @@
+{
+  "train_hotspots": 17970,
+  "test_hotspots": 13504,
+  "ranking_metrics": {
+    "Model (gradient boosting)": {
+      "spearman": 0.524,
+      "overlap_top100_%": 37.0,
+      "share_of_future_harm_in_top100_%": 2.558,
+      "overlap_top500_%": 41.8,
+      "share_of_future_harm_in_top500_%": 9.377
+    },
+    "Baseline: past severity-weighted rate": {
+      "spearman": 0.44,
+      "overlap_top100_%": 37.0,
+      "share_of_future_harm_in_top100_%": 2.57,
+      "overlap_top500_%": 40.8,
+      "share_of_future_harm_in_top500_%": 9.12
+    },
+    "Baseline: last-2-years rate": {
+      "spearman": 0.329,
+      "overlap_top100_%": 21.0,
+      "share_of_future_harm_in_top100_%": 2.122,
+      "overlap_top500_%": 28.8,
+      "share_of_future_harm_in_top500_%": 7.577
+    },
+    "Baseline: past collision count": {
+      "spearman": 0.52,
+      "overlap_top100_%": 38.0,
+      "share_of_future_harm_in_top100_%": 2.611,
+      "overlap_top500_%": 43.6,
+      "share_of_future_harm_in_top500_%": 9.523
+    }
+  },
+  "mae": {
+    "model": 1.4297,
+    "same_as_past": 1.6946
+  },
+  "top_inputs": {
+    "rate": 0.4483,
+    "diameter_m": 0.0102,
+    "w_recent": 0.0089,
+    "share_single_carriageway": 0.0087,
+    "mean_speed_limit": 0.0064,
+    "w_rate": 0.0053,
+    "share_rural": 0.0047,
+    "share_dark": 0.0035
+  }
+}
