@@ -21,15 +21,17 @@ import sys
 import pandas as pd
 
 from config import PROCESSED
+from hotspot_utils import fail_if
 
 CORE_COLUMNS = ["cluster_id", "center_lat", "center_lon", "n_accidents", "n_fatal",
                 "mean_severity", "n_cells", "risk_score"]
 
 
-def main() -> None:
+def main() -> int:
     h = pd.read_csv(PROCESSED / "hotspots_stats.csv")
-    h["risk_score"] = (100 * h.weighted_score.rank(pct=True)).round(1)
-    h["risk_level"] = pd.cut(h.risk_score, [0, 50, 80, 95, 100],
+    pct = 100 * h.weighted_score.rank(pct=True)
+    h["risk_score"] = pct.round(1)
+    h["risk_level"] = pd.cut(pct, [0, 50, 80, 95, 100],
                              labels=["Low", "Medium", "High", "Critical"], include_lowest=True)
     h = h.sort_values(["weighted_score", "n_fatal"], ascending=False)
 
@@ -40,6 +42,18 @@ def main() -> None:
     print("\nTop 10 hotspots:")
     print(h[["cluster_id", "district", "n_accidents", "n_fatal", "n_serious", "diameter_m",
              "weighted_score", "risk_score"]].head(10).to_string(index=False))
+
+    problems = []
+    if not h.cluster_id.is_unique:
+        problems.append("duplicated cluster_id")
+    if not h.risk_score.between(0, 100).all():
+        problems.append("risk_score outside 0-100")
+    if h.risk_level.isna().any():
+        problems.append("a hotspot has no risk_level")
+    share = (h.risk_level == "Critical").mean()
+    if not 0.03 <= share <= 0.07:
+        problems.append(f"Critical should be about 5% of hotspots, got {share:.1%}")
+    return fail_if(problems)
 
 
 if __name__ == "__main__":

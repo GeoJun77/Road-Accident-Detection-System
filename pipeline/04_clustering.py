@@ -11,10 +11,11 @@ What this does:
   4. write
        data/processed/collision_clusters.parquet   accident_index -> cluster_id (-1 = none)
        data/processed/hotspots_stats.csv           one row per hotspot (risk score comes from 04b)
-       reports/tables/clustering_stability.csv
+       reports/clustering_stability.json
 
 Run (from the repo root):  python pipeline/04_clustering.py
 """
+import json
 import sys
 import time
 
@@ -25,8 +26,8 @@ from scipy.spatial import cKDTree
 from scipy.stats import spearmanr
 
 from config import (ROOT, PROCESSED, MIN_YEAR, TEST_FROM_YEAR, EASTING, NORTHING, DISTRICT,
-                    HOTSPOT_MIN_COLLISIONS, SEVERITY_WEIGHT, parquet_path)
-from hotspot_utils import cluster_all
+                    HOTSPOT_MIN_COLLISIONS, HOTSPOT_MAX_DIAMETER_M, SEVERITY_WEIGHT, parquet_path)
+from hotspot_utils import cluster_all, fail_if
 
 
 def stability_check(df: pd.DataFrame) -> None:
@@ -47,6 +48,11 @@ def stability_check(df: pd.DataFrame) -> None:
     rate_te = te[te.cl >= 0].groupby("cl").w.sum() / n_te
     h = pd.DataFrame({"train_rate": rate_tr}).join(rate_te.rename("test_rate")).fillna({"test_rate": 0})
     top = h.sort_values("train_rate", ascending=False).head(100)
+    # Same measure on plain counts. The weighted one is pushed up in later years because police
+    # forces now record more collisions as serious (CRASH/COPA), so report both.
+    cnt = pd.DataFrame({"train": tr[tr.cl >= 0].groupby("cl").size() / n_tr}).join(
+        (te[te.cl >= 0].groupby("cl").size() / n_te).rename("test")).fillna({"test": 0})
+    ctop = cnt.sort_values("train", ascending=False).head(100)
     res = pd.Series({
         "hotspots_found_in_training_years": len(h),
         "share_of_training_collisions_in_hotspots_%": round(100 * (tr.cl >= 0).mean(), 1),
@@ -56,14 +62,18 @@ def stability_check(df: pd.DataFrame) -> None:
         "top100_test_rate_vs_own_train_rate (persistence)": round(top.test_rate.sum() / top.train_rate.sum(), 2),
         "hotspots_with_zero_test_collisions_%": round(100 * (h.test_rate == 0).mean(), 1),
     })
-    out = ROOT / "reports" / "tables"
+    res["counts_only: top100_lift"] = round(ctop.test.mean() / cnt.test.mean(), 2)
+    res["counts_only: top100_persistence"] = round(ctop.test.sum() / ctop.train.sum(), 2)
+    res["counts_only: all_hotspots_persistence"] = round(cnt.test.sum() / cnt.train.sum(), 2)
+    res["counts_only: national_trend (all collisions)"] = round((len(te) / n_te) / (len(tr) / n_tr), 2)
+    out = ROOT / "reports"
     out.mkdir(parents=True, exist_ok=True)
-    res.to_csv(out / "clustering_stability.csv", header=["value"])
+    (out / "clustering_stability.json").write_text(json.dumps({k: float(v) for k, v in res.items()}, indent=2))
     print("\nOut-of-time stability (fit <%d, test >=%d):" % (TEST_FROM_YEAR, TEST_FROM_YEAR))
     print(res.to_string())
 
 
-def main() -> None:
+def main() -> int:
     t0 = time.time()
     cols = ["accident_index", "accident_year", "accident_severity", DISTRICT, EASTING, NORTHING]
     df = pd.read_parquet(parquet_path("features"), columns=cols)
@@ -103,6 +113,21 @@ def main() -> None:
     h.reset_index().to_csv(PROCESSED / "hotspots_stats.csv", index=False)
     print(h[["n_accidents", "diameter_m"]].describe().round(0).to_string())
     print(f"  done in {time.time() - t0:.0f}s")
+
+    problems = []
+    if not df.accident_index.is_unique:
+        problems.append("duplicated accident_index")
+    if h.n_accidents.sum() != (df.cluster_id >= 0).sum():
+        problems.append("hotspot sizes do not add up to the clustered collisions")
+    if len(h) != n_hot:
+        problems.append(f"{n_hot:,} cluster ids but {len(h):,} hotspot rows")
+    if h.n_accidents.min() < HOTSPOT_MIN_COLLISIONS:
+        problems.append(f"a hotspot has only {h.n_accidents.min()} collisions")
+    if h.diameter_m.max() > HOTSPOT_MAX_DIAMETER_M:
+        problems.append(f"a hotspot is {h.diameter_m.max():.0f} m wide")
+    if not (h.center_lat.between(49, 61) & h.center_lon.between(-8.5, 2)).all():
+        problems.append("a hotspot centre is outside Great Britain")
+    return fail_if(problems)
 
 
 if __name__ == "__main__":

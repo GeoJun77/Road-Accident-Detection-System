@@ -29,6 +29,7 @@
     "Baseline: always 'slight'": {
       "macro_F1": 0.2857,
       "balanced_acc": 0.3333,
+      "precision_fatal": 0.0,
       "recall_fatal": 0.0,
       "recall_serious": 0.0,
       "recall_slight": 1.0,
@@ -37,56 +38,58 @@
       "PR_AUC_fatal": 0.0146
     },
     "Logistic regression": {
-      "macro_F1": 0.3508,
-      "balanced_acc": 0.5098,
-      "recall_fatal": 0.6279,
-      "recall_serious": 0.3683,
-      "recall_slight": 0.5331,
-      "AUC_serious_or_fatal": 0.6459,
+      "macro_F1": 0.3509,
+      "balanced_acc": 0.5097,
+      "precision_fatal": 0.0416,
+      "recall_fatal": 0.6277,
+      "recall_serious": 0.3673,
+      "recall_slight": 0.534,
+      "AUC_serious_or_fatal": 0.646,
       "AUC_fatal": 0.7847,
-      "PR_AUC_fatal": 0.0692
+      "PR_AUC_fatal": 0.0693
     },
     "Gradient boosting": {
-      "macro_F1": 0.3802,
-      "balanced_acc": 0.535,
-      "recall_fatal": 0.6122,
-      "recall_serious": 0.4108,
-      "recall_slight": 0.5819,
-      "AUC_serious_or_fatal": 0.6759,
-      "AUC_fatal": 0.8132,
-      "PR_AUC_fatal": 0.1016
+      "macro_F1": 0.3798,
+      "balanced_acc": 0.537,
+      "precision_fatal": 0.0489,
+      "recall_fatal": 0.6227,
+      "recall_serious": 0.405,
+      "recall_slight": 0.5831,
+      "AUC_serious_or_fatal": 0.6754,
+      "AUC_fatal": 0.8137,
+      "PR_AUC_fatal": 0.1015
     }
   },
   "per_year": {
     "2023": {
       "actual_serious_or_fatal_%": 23.9395,
-      "predicted_serious_or_fatal_%": 48.681,
-      "AUC_serious_or_fatal": 0.6919,
-      "macro_F1": 0.3823
+      "predicted_serious_or_fatal_%": 48.7386,
+      "AUC_serious_or_fatal": 0.6914,
+      "macro_F1": 0.382
     },
     "2024": {
       "actual_serious_or_fatal_%": 24.8387,
-      "predicted_serious_or_fatal_%": 47.9287,
+      "predicted_serious_or_fatal_%": 47.9237,
       "AUC_serious_or_fatal": 0.6724,
-      "macro_F1": 0.3769
+      "macro_F1": 0.3763
     },
     "2025": {
       "actual_serious_or_fatal_%": 26.2433,
-      "predicted_serious_or_fatal_%": 48.0935,
-      "AUC_serious_or_fatal": 0.6644,
-      "macro_F1": 0.3811
+      "predicted_serious_or_fatal_%": 47.6808,
+      "AUC_serious_or_fatal": 0.6639,
+      "macro_F1": 0.3808
     }
   },
   "top_features": {
-    "speed_limit": 0.0442,
-    "number_of_vehicles": 0.0289,
-    "has_motorcycle": 0.023,
-    "pedestrian_involved": 0.0199,
-    "min_driver_age": 0.0175,
-    "has_bicycle": 0.0174,
-    "urban_or_rural_area": 0.0113,
-    "has_hgv": 0.0103,
-    "young_driver": 0.0064,
-    "is_night": 0.0054
+    "speed_limit": 0.0501,
+    "number_of_vehicles": 0.0326,
+    "pedestrian_involved": 0.0244,
+    "has_motorcycle": 0.0233,
+    "min_driver_age": 0.0184,
+    "has_bicycle": 0.0145,
+    "has_hgv": 0.0085,
+    "urban_or_rural_area": 0.0067,
+    "road_type": 0.0051,
+    "young_driver": 0.0042
   }
 }

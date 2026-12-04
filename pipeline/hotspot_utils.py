@@ -34,12 +34,21 @@ def split_wide(X, labels, max_d=HOTSPOT_MAX_DIAMETER_M, min_n=HOTSPOT_MIN_COLLIS
             continue
         axis = 0 if np.ptp(P[:, 0]) >= np.ptp(P[:, 1]) else 1
         left = P[:, axis] <= np.median(P[:, axis])
-        if left.all() or (~left).all():       # identical coordinates: cannot split further
-            out[idx] = nxt
-            nxt += 1
-            continue
+        if left.all():      # over half the points share the largest value: cut just below it
+            left = P[:, axis] < np.median(P[:, axis])
         stack += [idx[left], idx[~left]]
     return out
+
+
+def fail_if(problems) -> int:
+    """Print the failed checks and return the exit code (0 = all good, 1 = something is wrong)."""
+    if problems:
+        print("  CHECKS FAILED:")
+        for p in problems:
+            print(f"    - {p}")
+        return 1
+    print("  checks passed")
+    return 0
 
 
 def cluster_points(X, min_cluster=HOTSPOT_MIN_COLLISIONS, min_samples=HOTSPOT_MIN_SAMPLES,

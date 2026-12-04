@@ -35,6 +35,7 @@ from sklearn.metrics import (average_precision_score, balanced_accuracy_score, c
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
 
+from hotspot_utils import fail_if
 from config import ROOT, PROCESSED, MIN_YEAR, TEST_FROM_YEAR, parquet_path
 
 USE_CASUALTY_FEATURES = False
@@ -88,6 +89,7 @@ def evaluate(name, pipe, X, y):
     r = {"model": name,
          "macro_F1": f1_score(y, pred, average="macro"),
          "balanced_acc": balanced_accuracy_score(y, pred),
+         "precision_fatal": ((pred == 1) & (y == 1)).sum() / max((pred == 1).sum(), 1),
          "recall_fatal": ((pred == 1) & (y == 1)).sum() / (y == 1).sum(),
          "recall_serious": ((pred == 2) & (y == 2)).sum() / (y == 2).sum(),
          "recall_slight": ((pred == 3) & (y == 3)).sum() / (y == 3).sum(),
@@ -115,7 +117,7 @@ def main():
     base = DummyClassifier(strategy="most_frequent").fit(Xtr, ytr)
     pb = base.predict(Xte)
     results.append({"model": "Baseline: always 'slight'", "macro_F1": f1_score(yte, pb, average="macro"),
-                    "balanced_acc": balanced_accuracy_score(yte, pb), "recall_fatal": 0.0, "recall_serious": 0.0,
+                    "balanced_acc": balanced_accuracy_score(yte, pb), "precision_fatal": 0.0, "recall_fatal": 0.0, "recall_serious": 0.0,
                     "recall_slight": 1.0, "AUC_serious_or_fatal": 0.5, "AUC_fatal": 0.5,
                     "PR_AUC_fatal": float((yte == 1).mean())})
     # 2) logistic regression, 3) gradient boosting (class-weighted)
@@ -176,6 +178,18 @@ def main():
     out["top_features"] = imp.head(10).round(4).to_dict()
     (TAB / "severity_model_results.json").write_text(json.dumps(out, indent=2))
     print(f"\ndone in {time.time() - t0:.0f}s -> reports/figures/severity_model.png, reports/severity_model_results.json")
+
+    problems = []
+    if len(ytr) + len(yte) != len(df):
+        problems.append("train + test does not equal the full data")
+    if not np.allclose(proba.sum(axis=1), 1, atol=1e-6):
+        problems.append("class scores do not sum to 1")
+    hgb, dummy = res.loc["Gradient boosting"], res.loc["Baseline: always 'slight'"]
+    if hgb.macro_F1 <= dummy.macro_F1 or hgb.AUC_fatal <= 0.6:
+        problems.append("the model is not clearly better than the always-slight baseline")
+    if hgb.AUC_fatal > 0.97:
+        problems.append("AUC is suspiciously high: check for target leakage")
+    return fail_if(problems)
 
 
 if __name__ == "__main__":

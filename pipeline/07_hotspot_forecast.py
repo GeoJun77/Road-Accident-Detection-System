@@ -10,7 +10,11 @@ Set-up (no peeking at the future):
   * features describe a hotspot's history only; the outcome is the severity-weighted collision rate of the
     collisions that later happen within 50 m of the hotspot
   * the model is compared with the obvious baselines: "same as the past", "same as the last 2 years"
-Final step: refit on both folds and score the CURRENT hotspots (history 2021-2025) -> forecast for 2026-2028.
+Final step: refit on both folds, then forecast 2026-2028 for hotspots re-detected on 2021-2025, i.e. with
+the same 5-year definition the model was trained on. Each one is then matched to the final (11-year) hotspot
+that holds at least half of its collisions, so that the map can show it.
+  hotspot_forecast.csv         one row per matched final hotspot (cluster_id), for the database
+  hotspot_forecast_detail.csv  every forecast hotspot, cluster_id = -1 when it matches no final hotspot
 
 Run (repo root, after 04_clustering.py):  python pipeline/07_hotspot_forecast.py
 """
@@ -30,7 +34,7 @@ from sklearn.metrics import mean_absolute_error
 
 from config import (ROOT, PROCESSED, EASTING as E, NORTHING as N, DISTRICT, HOTSPOT_MIN_COLLISIONS,
                     HOTSPOT_MIN_SAMPLES, SEVERITY_WEIGHT, parquet_path)
-from hotspot_utils import cluster_all
+from hotspot_utils import cluster_all, fail_if
 
 HIST, HORIZON = 5, 3                     # years of history, years to forecast
 TRAIN_FOLD = (2015, 2019, 2020, 2022)    # history start, history end, outcome start, outcome end
@@ -144,7 +148,8 @@ def main():
     # level accuracy: predicted vs actual rate, against 'next 3 years look like the past'
     mae_model = mean_absolute_error(te.y, te.pred)
     mae_naive = mean_absolute_error(te.y, te.w_rate)
-    print(f"\nMean absolute error of the forecast (score per year): model {mae_model:.3f} | 'same as past' {mae_naive:.3f} | always-the-average {mean_absolute_error(te.y, np.full(len(te), tr.y.mean())):.3f}")
+    mae_avg = float(mean_absolute_error(te.y, np.full(len(te), tr.y.mean())))
+    print(f"\nMean absolute error of the forecast (score per year): model {mae_model:.3f} | 'same as past' {mae_naive:.3f} | always-the-average {mae_avg:.3f}")
     print(f"Actual vs predicted average rate in the test fold: {te.y.mean():.2f} vs {te.pred.mean():.2f}")
 
     # which inputs matter (permutation on the test fold)
@@ -170,20 +175,47 @@ def main():
     both = pd.concat([tr, te.drop(columns="pred")])
     final_model = HistGradientBoostingRegressor(loss="poisson", learning_rate=0.05, max_iter=model.n_iter_, max_leaf_nodes=15,
                                                 min_samples_leaf=40, l2_regularization=1.0, random_state=42).fit(both[FEATURES], both.y)
-    cc = pd.read_parquet(PROCESSED / "collision_clusters.parquet")
-    cur = df.merge(cc, on="accident_index"); cur = cur[cur.accident_year.between(2021, 2025)].rename(columns={"cluster_id": "cl"})
+    cur = detect(df, 2021, 2025)
     fc = features(cur, 2025)
     fc["forecast_score_per_year"] = final_model.predict(fc[FEATURES])
     fc["forecast_rank"] = fc.forecast_score_per_year.rank(ascending=False, method="first").astype(int)
-    out = fc[["forecast_score_per_year", "forecast_rank", "w_rate", "n_history"]].rename(columns={"w_rate": "past_score_per_year_2021_2025", "n_history": "collisions_2021_2025"})
-    out.index.name = "cluster_id"
-    out.sort_values("forecast_rank").reset_index().to_csv(PROCESSED / "hotspot_forecast.csv", index=False)
-    print(f"\nforecast written for {len(out):,} current hotspots -> data/processed/hotspot_forecast.csv")
+
+    # match each forecast hotspot to the final hotspot holding most of its collisions (at least half)
+    cc = pd.read_parquet(PROCESSED / "collision_clusters.parquet")
+    m = cur.loc[cur.cl >= 0, ["accident_index", "cl"]].merge(cc, on="accident_index", how="left", validate="1:1")
+    pairs = m[m.cluster_id >= 0].groupby(["cl", "cluster_id"]).size().rename("n").reset_index()
+    pairs = pairs.sort_values("n", ascending=False).drop_duplicates("cl").set_index("cl")
+    ok = pairs.n >= 0.5 * fc.n_history.reindex(pairs.index)
+    fc["cluster_id"] = pairs.cluster_id[ok].reindex(fc.index).fillna(-1).astype(int)
+
+    out = fc[["cluster_id", "forecast_score_per_year", "forecast_rank", "w_rate", "n_history", "centre_e", "centre_n"]].rename(
+        columns={"w_rate": "past_score_per_year_2021_2025", "n_history": "collisions_2021_2025"}).sort_values("forecast_rank")
+    out.index.name = "forecast_id"
+    out.reset_index().to_csv(PROCESSED / "hotspot_forecast_detail.csv", index=False)
+    n_all = len(out)
+    # several forecast hotspots can sit in one final hotspot: keep the most dangerous one (lowest rank number)
+    out = out[out.cluster_id >= 0].drop_duplicates("cluster_id").drop(columns=["centre_e", "centre_n"])
+    out.to_csv(PROCESSED / "hotspot_forecast.csv", index=False)
+    print(f"\nforecast written for {n_all:,} current hotspots, {len(out):,} final hotspots have one -> data/processed/hotspot_forecast.csv")
 
     summary = {"train_hotspots": len(tr), "test_hotspots": len(te), "ranking_metrics": res.round(3).to_dict(orient="index"),
-               "mae": {"model": round(mae_model, 4), "same_as_past": round(mae_naive, 4)}, "top_inputs": imp.head(8).round(4).to_dict()}
+               "mae": {"model": round(float(mae_model), 4), "same_as_past": round(float(mae_naive), 4), "always_the_average": round(mae_avg, 4)},
+               "mean_rate": {"actual": round(float(te.y.mean()), 3), "predicted": round(float(te.pred.mean()), 3)}, "top_inputs": imp.head(8).round(4).to_dict()}
     (TAB / "hotspot_forecast_results.json").write_text(json.dumps(summary, indent=2))
     print(f"done in {time.time() - t0:.0f}s -> reports/figures/hotspot_forecast.png, reports/hotspot_forecast_results.json")
+
+    problems = []
+    if not out.cluster_id.is_unique:
+        problems.append("duplicated cluster_id in hotspot_forecast.csv")
+    if not set(out.cluster_id) <= set(cc.cluster_id):
+        problems.append("forecast for a cluster_id that does not exist")
+    if fc.forecast_score_per_year.isna().any() or (fc.forecast_score_per_year < 0).any():
+        problems.append("missing or negative forecast")
+    if fc.n_history.min() < tr.n_history.min():
+        problems.append("a forecast hotspot has less history than anything the model was trained on")
+    if n_all == 0 or len(out) < 0.2 * n_all:
+        problems.append(f"only {len(out):,} of {n_all:,} forecast hotspots match a final hotspot")
+    return fail_if(problems)
 
 
 if __name__ == "__main__":
