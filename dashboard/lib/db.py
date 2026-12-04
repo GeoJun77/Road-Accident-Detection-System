@@ -44,6 +44,17 @@ def query(sql: str, **params) -> pd.DataFrame:
         return pd.read_sql(text(sql), conn, params=params)
 
 
+def hotspot_counts() -> dict:
+    """Headline counts shown in captions, read from the database so they follow every pipeline rerun."""
+    r = query("""SELECT count(*) AS hotspots,
+                        count(*) FILTER (WHERE risk_level = 'Critical') AS critical,
+                        count(forecast_rank) AS with_forecast,
+                        count(*) FILTER (WHERE risk_level = 'Critical' AND forecast_rank IS NOT NULL)
+                            AS critical_with_forecast
+                 FROM hotspot""").iloc[0]
+    return {k: int(v) for k, v in r.items()}
+
+
 def check_connection() -> str | None:
     """Return None when the database answers, else a short error message."""
     try:

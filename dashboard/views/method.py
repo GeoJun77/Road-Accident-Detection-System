@@ -2,6 +2,7 @@
 import streamlit as st
 
 from lib.labels import SEVERITY_TREND_NOTE, TRAFFIC_NOTE
+from lib.db import hotspot_counts
 from lib.model import results
 
 st.title("Method & limits")
@@ -9,21 +10,22 @@ st.caption("Riga Technical University · Information Retrieval course project ·
            "Geoffroy-Junior Gankoue-Dzon & Meganath Nandhakumar")
 
 st.subheader("Pipeline")
-st.graphviz_chart("""
-digraph {
+N_HOT = hotspot_counts()["hotspots"]
+st.graphviz_chart(f"""
+digraph {{
   rankdir=LR; node [shape=box, style="rounded,filled", fillcolor="#f5f5f5", color="#999999", fontname="Helvetica", fontsize=11];
   edge [color="#888888"];
   raw   [label="STATS19 CSV\\n3 tables, 1979-2025\\n4.3 GB, 37.5 M rows"];
   spark [label="PySpark\\ningest, clean,\\naggregate + join"];
   feat  [label="features.parquet\\n1,251,627 collisions\\n2015-2025"];
-  clu   [label="HDBSCAN per district\\n(metres, max 500 m)\\n10,703 hotspots"];
+  clu   [label="HDBSCAN per district\\n(metres, max 500 m)\\n{N_HOT:,} hotspots"];
   risk  [label="Risk score\\npercentile of\\nseverity-weighted count"];
   sev   [label="Severity model\\ngradient boosting"];
   fc    [label="Hotspot forecast\\n2026-2028"];
   db    [label="PostgreSQL + PostGIS\\nGIST spatial index", fillcolor="#fde2e2"];
   app   [label="Streamlit dashboard\\nmap · search · stats\\nprediction", fillcolor="#fde2e2"];
   raw -> spark -> feat; feat -> clu -> risk -> db; feat -> sev -> app; clu -> fc -> db; feat -> db; db -> app;
-}""", use_container_width=True)
+}}""", use_container_width=True)
 
 st.subheader("The retrieval component")
 st.markdown("""

@@ -44,11 +44,10 @@ LIGHT_FILTER = {
 
 
 # Local authority districts (ONS codes), names from the DfT data guide 2025 (dashboard/lib/districts.json).
-# Three codes used in the data are missing from the guide: added by hand. Barnsley and Sheffield got new ONS
-# codes in 2025, so their 2025 collisions carry a different code from 2015-2024.
+# The pipeline maps every district to its 2025 code (pipeline/district_codes.py). Barnsley and Sheffield
+# got new ONS codes in 2025 that the guide does not list yet: added by hand.
 _DISTRICTS = json.loads((Path(__file__).with_name("districts.json")).read_text(encoding="utf-8"))
-_DISTRICTS.update({"E07000246": "Somerset West and Taunton", "E08000038": "Barnsley (2025 code)",
-                   "E08000039": "Sheffield (2025 code)"})
+_DISTRICTS.update({"E08000038": "Barnsley", "E08000039": "Sheffield"})
 
 
 def district_name(code) -> str:

@@ -6,7 +6,7 @@ import pandas as pd
 import streamlit as st
 from streamlit_folium import st_folium
 
-from lib.db import query
+from lib.db import hotspot_counts, query
 from lib.labels import (DAY_OF_WEEK, JUNCTION, LIGHT, RISK_COLOR, ROAD_TYPE, SPEED_LIMITS, SURFACE, URBAN_RURAL,
                         WEATHER, district_name)
 from lib.maps import base_map, clicked_point, hex_color, view_for
@@ -238,5 +238,7 @@ with tab_fc:
     st.dataframe(table, hide_index=True, use_container_width=True,
                  column_config={"Hotspot": st.column_config.NumberColumn(format="%d"),
                                 "Forecast rank": st.column_config.NumberColumn(format="%d")})
-    st.caption("Forecast ranks are among the 12,760 hotspots active in 2021-2025; 7,746 of them match a hotspot "
-               "of the map (532 of the 539 Critical ones). Hotspots inactive since 2021 have no forecast.")
+    hc, n_fc = hotspot_counts(), fr.get("forecast_hotspots")
+    st.caption(f"Forecast ranks are among the {f'{n_fc:,} ' if n_fc else ''}hotspots active in 2021-2025; "
+               f"{hc['with_forecast']:,} of them match a hotspot of the map ({hc['critical_with_forecast']:,} of "
+               f"the {hc['critical']:,} Critical ones). Hotspots inactive since 2021 have no forecast.")

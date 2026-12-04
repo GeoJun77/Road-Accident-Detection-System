@@ -7,7 +7,8 @@ import streamlit as st
 from folium.plugins import HeatMap
 from streamlit_folium import st_folium
 
-from lib.db import query
+from lib.db import hotspot_counts, query
+from lib.model import results
 from lib.labels import (DAY_OF_WEEK, DAY_ORDER, LIGHT_FILTER, RISK_COLOR, RISK_LEVELS, ROAD_USER_FILTER, SEVERITY,
                         SEVERITY_TREND_NOTE, TRAFFIC_NOTE, district_name)
 from lib.maps import base_map, clicked_point, hex_color
@@ -16,8 +17,10 @@ SEV_HEX = {1: "#7f1d1d", 2: "#e15759", 3: "#f28e2b"}
 FORECAST_RAMP = ["#7f1d1d", "#e15759", "#f28e2b", "#edc948"]     # highest forecast quarter first
 
 st.title("Road accident hotspots in Great Britain")
-st.caption("10,703 hotspots found by HDBSCAN in each local authority district: places of about 300 m "
-           "with at least 20 collisions over 2015-2025, ranked by a severity-weighted score.")
+HC = hotspot_counts()
+N_FORECAST = results("hotspot_forecast_results").get("forecast_hotspots")
+st.caption(f"{HC['hotspots']:,} hotspots found by HDBSCAN in each local authority district: places of about "
+           "300 m with at least 20 collisions over 2015-2025, ranked by a severity-weighted score.")
 ss = st.session_state
 
 # ------------------------------------------------------------------ filters
@@ -25,11 +28,11 @@ with st.sidebar:
     st.header("Filters")
     years = st.slider("Years", 2015, 2025, (2015, 2025))
     levels = st.multiselect("Risk level", RISK_LEVELS, default=["Critical"],
-                            help="Critical = top 5% of hotspots by severity-weighted score (539 places).")
+                            help=f"Critical = top 5% of hotspots by severity-weighted score ({HC['critical']:,} places).")
     road_user = st.selectbox("Road user", list(ROAD_USER_FILTER))
     light = st.selectbox("Light", list(LIGHT_FILTER))
     colour_by = st.radio("Colour hotspots by", ["Risk level (past)", "Forecast 2026-2028"],
-                         help="The forecast exists for 7,746 hotspots that were still active in 2021-2025.")
+                         help=f"The forecast exists for {HC['with_forecast']:,} hotspots that were still active in 2021-2025.")
     heat = st.toggle("Show all collisions as a heatmap", value=False)
 
 if not levels:
@@ -157,8 +160,8 @@ a.metric("Collisions 2015-2025", f"{h.n_accidents}")
 b.metric("Fatal / serious", f"{h.n_fatal} / {h.n_serious}")
 c.metric("Risk score", f"{h.risk_score:.1f} / 100", help="Percentile of the severity-weighted score.")
 d.metric("Forecast 2026-2028", "none" if pd.isna(h.forecast_rank) else f"rank {int(h.forecast_rank):,}",
-         help="Severity-weighted collisions per year expected in 2026-2028, ranked among 12,760 "
-              "hotspots active in 2021-2025 (1 = highest).")
+         help="Severity-weighted collisions per year expected in 2026-2028, ranked among the "
+              + (f"{N_FORECAST:,} " if N_FORECAST else "") + "hotspots active in 2021-2025 (1 = highest).")
 
 per_year = query("""SELECT accident_year AS year,
                            count(*) FILTER (WHERE accident_severity = 3) AS "Slight",
