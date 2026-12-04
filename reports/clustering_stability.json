@@ -1,0 +1,13 @@
+{
+  "hotspots_found_in_training_years": 11345.0,
+  "share_of_training_collisions_in_hotspots_%": 29.0,
+  "share_of_test_collisions_inside_those_hotspots_%": 28.5,
+  "spearman_train_rate_vs_test_rate": 0.476,
+  "top100_test_rate_vs_average_hotspot (lift)": 3.390000104904175,
+  "top100_test_rate_vs_own_train_rate (persistence)": 0.9200000166893005,
+  "hotspots_with_zero_test_collisions_%": 1.3,
+  "counts_only: top100_lift": 3.44,
+  "counts_only: top100_persistence": 0.86,
+  "counts_only: all_hotspots_persistence": 0.85,
+  "counts_only: national_trend (all collisions)": 0.87
+}

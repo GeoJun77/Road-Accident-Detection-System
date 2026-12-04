@@ -12,6 +12,7 @@ jupyter==1.1.1
 matplotlib==3.9.2
 seaborn==0.13.2
 setuptools>=70.0.0
-pyarrow>=17.0.0
-setuptools>=70.0.0
-pyarrow>=17.0.0
+pyarrow==17.0.0
+pyproj==3.7.0
+scipy==1.14.1
+joblib==1.4.2
