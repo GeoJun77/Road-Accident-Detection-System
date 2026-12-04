@@ -1,17 +1,24 @@
 """Hotspot map: where collisions concentrate, filtered by period, road user and light, with a detail card."""
 import altair as alt
+import folium
 import numpy as np
 import pandas as pd
-import pydeck as pdk
 import streamlit as st
+from folium.plugins import HeatMap
+from streamlit_folium import st_folium
 
 from lib.db import query
-from lib.labels import (DAY_OF_WEEK, DAY_ORDER, LIGHT_FILTER, RISK_COLOR, RISK_LEVELS, ROAD_USER_FILTER,
-                        SEVERITY_TREND_NOTE, TRAFFIC_NOTE)
+from lib.labels import (DAY_OF_WEEK, DAY_ORDER, LIGHT_FILTER, RISK_COLOR, RISK_LEVELS, ROAD_USER_FILTER, SEVERITY,
+                        SEVERITY_TREND_NOTE, TRAFFIC_NOTE, district_name)
+from lib.maps import base_map, clicked_point, hex_color
+
+SEV_HEX = {1: "#7f1d1d", 2: "#e15759", 3: "#f28e2b"}
+FORECAST_RAMP = ["#7f1d1d", "#e15759", "#f28e2b", "#edc948"]     # highest forecast quarter first
 
 st.title("Road accident hotspots in Great Britain")
 st.caption("10,703 hotspots found by HDBSCAN in each local authority district: places of about 300 m "
            "with at least 20 collisions over 2015-2025, ranked by a severity-weighted score.")
+ss = st.session_state
 
 # ------------------------------------------------------------------ filters
 with st.sidebar:
@@ -42,9 +49,9 @@ hot = query(f"""
     FROM hotspot h JOIN collision c USING (cluster_id)
     WHERE h.risk_level = ANY(:levels) AND {where}
     GROUP BY h.cluster_id""", **params)
+hot["district_name"] = hot.district.map(district_name)
 
 # ------------------------------------------------------------------ headline numbers
-n_years = years[1] - years[0] + 1
 c1, c2, c3, c4 = st.columns(4)
 c1.metric("Hotspots shown", f"{len(hot):,}")
 c2.metric(f"Collisions in them ({years[0]}-{years[1]})", f"{int(hot.n_period.sum()):,}")
@@ -55,60 +62,95 @@ if hot.empty:
     st.warning("No hotspot matches these filters.")
     st.stop()
 
-# ------------------------------------------------------------------ map
-hot["radius"] = 60 + 25 * np.sqrt(hot.n_period)               # area grows with the number of collisions
+# ------------------------------------------------------------------ map (same OpenStreetMap base as Search)
+selected = ss.get("map_selected")
+if selected not in set(hot.cluster_id):          # filters changed and the hotspot is no longer shown
+    selected = ss["map_selected"] = None
+
 if colour_by.startswith("Risk"):
-    hot["color"] = hot.risk_level.map(RISK_COLOR)
+    hot["color"] = hot.risk_level.map(lambda r: hex_color(RISK_COLOR[r]))
 else:
-    pct = hot.forecast_rank.rank(pct=True)                    # 0 = highest forecast among those shown
-    ramp = [[127, 29, 29], [225, 87, 89], [242, 142, 43], [237, 201, 72]]
-    hot["color"] = [ramp[min(int(p * 4), 3)] if p == p else [160, 160, 160] for p in pct]
-hot["color"] = hot.color.apply(lambda c: c + [200])
+    pct = hot.forecast_rank.rank(pct=True)       # small = highest forecast among those shown
+    hot["color"] = [FORECAST_RAMP[min(int(p * 4), 3)] if p == p else "#a0a0a0" for p in pct]
+hot["px"] = np.clip(3 + np.sqrt(hot.n_period) / 1.5, 3, 16)   # marker size grows with the collisions
 hot["forecast_txt"] = hot.forecast_score_per_year.map(lambda v: "no forecast" if v != v else f"{v:.1f} / year")
 
-layers = []
+if selected is not None:
+    sel = hot.loc[hot.cluster_id == selected].iloc[0]
+    fmap = base_map((sel.lat, sel.lon), 16)
+elif hot.lat.max() - hot.lat.min() > 1.5:
+    fmap = base_map()
+else:
+    fmap = base_map((hot.lat.mean(), hot.lon.mean()), 11)
+
 if heat:
     cells = query(f"""
-        SELECT round(ST_X(c.geom::geometry)::numeric, 2)::float AS lon,
-               round(ST_Y(c.geom::geometry)::numeric, 2)::float AS lat, count(*) AS n
+        SELECT round(ST_Y(c.geom::geometry)::numeric, 2)::float AS lat,
+               round(ST_X(c.geom::geometry)::numeric, 2)::float AS lon, count(*) AS n
         FROM collision c WHERE {where} GROUP BY 1, 2""", y0=years[0], y1=years[1])
-    layers.append(pdk.Layer("HeatmapLayer", cells, get_position=["lon", "lat"], get_weight="n",
-                            radius_pixels=25, opacity=0.5))
-layers.append(pdk.Layer("ScatterplotLayer", hot, id="hotspots", get_position=["lon", "lat"],
-                        get_radius="radius", get_fill_color="color", pickable=True,
-                        radius_min_pixels=3, radius_max_pixels=30,   # visible at country scale
-                        stroked=True, get_line_color=[255, 255, 255], line_width_min_pixels=1))
-if hot.lat.max() - hot.lat.min() > 1.5:          # spread over the country: show Great Britain
-    view = pdk.ViewState(latitude=54.2, longitude=-2.8, zoom=4.9, pitch=0)
-else:
-    view = pdk.ViewState(latitude=float(hot.lat.mean()), longitude=float(hot.lon.mean()), zoom=10, pitch=0)
-tooltip = {"html": "<b>Hotspot {cluster_id}</b> · {risk_level}<br/>{n_period} collisions in the period "
-                   "({fatal} fatal, {serious} serious)<br/>Forecast 2026-2028: {forecast_txt}",
-           "style": {"fontSize": "13px"}}
-event = st.pydeck_chart(pdk.Deck(layers=layers, initial_view_state=view, tooltip=tooltip, map_style="light"),
-                        on_select="rerun", selection_mode="single-object", key="hotspot_map", height=560)
-st.caption(f"Circle area = collisions in {years[0]}-{years[1]}. Click a hotspot for its details. {TRAFFIC_NOTE}")
+    HeatMap(cells[["lat", "lon", "n"]].values.tolist(), radius=10, blur=12, min_opacity=0.25,
+            max_zoom=10, name="All collisions").add_to(fmap)
 
-# ------------------------------------------------------------------ detail card
-picked = (event.selection.objects.get("hotspots") or []) if event and event.selection else []
-if not picked:
+features = [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [r.lon, r.lat]},
+             "properties": {"id": int(r.cluster_id), "color": r.color, "px": float(r.px),
+                            "label": f"<b>Hotspot {r.cluster_id}</b> · {r.risk_level} · {r.district_name}<br>"
+                                     f"{r.n_period} collisions in the period ({r.fatal} fatal, {r.serious} serious)"
+                                     f"<br>Forecast 2026-2028: {r.forecast_txt}"}}
+            for r in hot.itertuples()]
+folium.GeoJson(
+    {"type": "FeatureCollection", "features": features}, name="Hotspots",
+    marker=folium.CircleMarker(),
+    style_function=lambda f: {"radius": f["properties"]["px"], "fillColor": f["properties"]["color"],
+                              "color": "#ffffff", "weight": 1, "fillOpacity": 0.85},
+    tooltip=folium.GeoJsonTooltip(fields=["label"], labels=False),
+).add_to(fmap)
+
+if selected is not None:                         # draw the hotspot's own collisions, like the Search map
+    folium.Circle([sel.lat, sel.lon], radius=float(sel.diameter_m) / 2 + 30, color="#1f3b57", weight=2,
+                  fill=False).add_to(fmap)
+    pts = query(f"""SELECT ST_Y(c.geom::geometry) AS lat, ST_X(c.geom::geometry) AS lon, accident_severity,
+                           accident_ts FROM collision c WHERE cluster_id = :id AND {where}""",
+                id=int(selected), y0=years[0], y1=years[1])
+    for r in pts.itertuples():
+        folium.CircleMarker([r.lat, r.lon], radius=5 if r.accident_severity < 3 else 3,
+                            color=SEV_HEX[r.accident_severity], fill=True, fill_opacity=0.8, weight=0,
+                            tooltip=f"{SEVERITY[r.accident_severity]} · {r.accident_ts:%d %b %Y %H:%M}").add_to(fmap)
+
+out = st_folium(fmap, height=560, use_container_width=True, returned_objects=["last_object_clicked"],
+                key="hotspot_map")
+st.caption(f"Marker size = collisions in {years[0]}-{years[1]}. Click a hotspot to zoom in and see its "
+           f"details. {TRAFFIC_NOTE}")
+
+click = clicked_point(out, "map_last_click", "last_object_clicked")
+if click:                                        # nearest hotspot to the clicked marker
+    d2 = (hot.lat - click[0]) ** 2 + ((hot.lon - click[1]) * np.cos(np.radians(click[0]))) ** 2
+    nearest = int(hot.cluster_id.iloc[int(np.argmin(d2.values))])
+    if nearest != selected:
+        ss["map_selected"] = nearest
+        st.rerun()
+
+# ------------------------------------------------------------------ no selection: top list
+if selected is None:
     st.info("Click a hotspot on the map to see why it is dangerous.")
     top = hot.sort_values(["n_period", "fatal"], ascending=False).head(15)
     st.subheader("Most collisions in the selected period")
-    st.dataframe(top[["cluster_id", "district", "risk_level", "n_period", "fatal", "serious", "forecast_rank"]]
-                 .rename(columns={"cluster_id": "Hotspot", "district": "District", "risk_level": "Risk level",
+    st.dataframe(top[["cluster_id", "district_name", "risk_level", "n_period", "fatal", "serious", "forecast_rank"]]
+                 .rename(columns={"cluster_id": "Hotspot", "district_name": "District", "risk_level": "Risk level",
                                   "n_period": "Collisions", "fatal": "Fatal", "serious": "Serious",
                                   "forecast_rank": "Forecast rank"}),
                  hide_index=True, use_container_width=True,
-                 column_config={"Hotspot": st.column_config.NumberColumn(format="%d")})
+                 column_config={"Hotspot": st.column_config.NumberColumn(format="%d"),
+                                "Forecast rank": st.column_config.NumberColumn(format="%d")})
     st.stop()
 
-hid = int(picked[0]["cluster_id"])
-h = query("""SELECT h.*, ST_X(h.geom::geometry) AS lon, ST_Y(h.geom::geometry) AS lat,
-                    (SELECT count(*) FROM hotspot) AS n_hotspots
+# ------------------------------------------------------------------ detail card
+hid = int(selected)
+if st.button("← Back to all hotspots"):
+    ss["map_selected"] = None
+    st.rerun()
+h = query("""SELECT h.*, ST_X(h.geom::geometry) AS lon, ST_Y(h.geom::geometry) AS lat
              FROM hotspot h WHERE cluster_id = :id""", id=hid).iloc[0]
-st.divider()
-st.subheader(f"Hotspot {hid} · {h.risk_level} · district {h.district}")
+st.subheader(f"Hotspot {hid} · {h.risk_level} · {district_name(h.district)}")
 
 a, b, c, d = st.columns(4)
 a.metric("Collisions 2015-2025", f"{h.n_accidents}")
@@ -171,5 +213,5 @@ st.altair_chart(alt.Chart(profile.melt("Factor", var_name="Where", value_name="S
     tooltip=["Factor", "Where", alt.Tooltip("Share (%):Q", format=".1f")]), use_container_width=True)
 
 if st.button(f"Search all collisions within 500 m of hotspot {hid}", type="primary"):
-    st.session_state["search_target"] = (float(h.lat), float(h.lon))
+    ss["search_target"] = (float(h.lat), float(h.lon))
     st.switch_page("views/search.py")
