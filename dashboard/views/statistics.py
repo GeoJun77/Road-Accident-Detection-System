@@ -4,7 +4,7 @@ import pandas as pd
 import streamlit as st
 
 from lib.db import query
-from lib.labels import DAY_OF_WEEK, DAY_ORDER, LIGHT, ROAD_TYPE, SEVERITY_TREND_NOTE, SURFACE, WEATHER, label
+from lib.labels import DAY_OF_WEEK, DAY_ORDER, LIGHT, ROAD_TYPE, SEVERITY_TREND_NOTE, SURFACE, WEATHER, district_name, label
 
 st.title("Statistics")
 
@@ -12,12 +12,14 @@ districts = query("SELECT district, count(*) AS n FROM collision GROUP BY 1 ORDE
 with st.sidebar:
     st.header("Scope")
     years = st.slider("Years", 2015, 2025, (2015, 2025), key="stats_years")
-    district = st.selectbox("District", ["All of Great Britain"] + districts.district.dropna().tolist(),
-                            help="Local authority district (ONS code).")
+    codes = sorted(districts.district.dropna(), key=district_name)
+    district = st.selectbox("District", ["All of Great Britain"] + codes,
+                            format_func=lambda c: c if c.startswith("All") else district_name(c),
+                            help="Local authority district.")
 
 scope = "c.accident_year BETWEEN :y0 AND :y1" + ("" if district.startswith("All") else " AND c.district = :d")
 P = dict(y0=years[0], y1=years[1], d=district)
-where_label = "Great Britain" if district.startswith("All") else f"district {district}"
+where_label = "Great Britain" if district.startswith("All") else district_name(district)
 
 tot = query(f"""SELECT count(*) AS n, count(*) FILTER (WHERE accident_severity = 1) AS fatal,
                        count(*) FILTER (WHERE accident_severity = 2) AS serious,
@@ -117,7 +119,8 @@ if district.startswith("All"):
     sort = st.radio("Rank districts by", ["Collisions", "Fatal", "Critical hotspots"], horizontal=True)
     key = {"Collisions": "collisions", "Fatal": "fatal", "Critical hotspots": "critical"}[sort]
     dist = dist.sort_values(key, ascending=False).head(20)
+    dist["district"] = dist.district.map(district_name)
     dist.columns = ["District", "Collisions", "Fatal", "% serious or fatal", "Critical hotspots"]
     st.dataframe(dist, hide_index=True, use_container_width=True)
     st.caption("Raw counts favour large and busy districts: there is no population or traffic data to "
-               "normalise by. District names are ONS codes.")
+               "normalise by.")

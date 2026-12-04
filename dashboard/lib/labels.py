@@ -3,6 +3,9 @@
 Codes from the DfT STATS19 data guide (light, weather, surface, road type and urban/rural from the EDA
 notebook). Unknown codes (-1, 9, 99) were already turned into NULL by 02_clean.py.
 """
+import json
+from pathlib import Path
+
 SEVERITY = {1: "Fatal", 2: "Serious", 3: "Slight"}
 SEVERITY_COLOR = {1: [127, 29, 29], 2: [225, 87, 89], 3: [242, 142, 43]}   # RGB, dark red -> orange
 RISK_LEVELS = ["Critical", "High", "Medium", "Low"]
@@ -20,7 +23,8 @@ URBAN_RURAL = {1: "Urban", 2: "Rural"}
 # The 1979-latest file uses a re-coded junction_detail: only 0, 13 and 16-19 occur in 2015-2025.
 # 0 = not at a junction (or within 20 m). The other codes still need the official guide: any code
 # other than 0 is treated as "at a junction".
-JUNCTION = {0: "Not at a junction"}
+JUNCTION = {0: "Not at a junction", 13: "T or staggered junction", 16: "Crossroads",
+            17: "More than four arms (not roundabout)", 18: "Private drive or entrance", 19: "Other junction"}
 SPEED_LIMITS = [20, 30, 40, 50, 60, 70]
 
 # Filters on the collision table. Keys are what the user sees; values are fixed SQL fragments
@@ -37,6 +41,20 @@ LIGHT_FILTER = {
     "Daylight only": "c.light_conditions = 1",
     "Darkness only": "c.light_conditions IN (4, 5, 6, 7)",
 }
+
+
+# Local authority districts (ONS codes), names from the DfT data guide 2025 (dashboard/lib/districts.json).
+# Three codes used in the data are missing from the guide: added by hand. Barnsley and Sheffield got new ONS
+# codes in 2025, so their 2025 collisions carry a different code from 2015-2024.
+_DISTRICTS = json.loads((Path(__file__).with_name("districts.json")).read_text(encoding="utf-8"))
+_DISTRICTS.update({"E07000246": "Somerset West and Taunton", "E08000038": "Barnsley (2025 code)",
+                   "E08000039": "Sheffield (2025 code)"})
+
+
+def district_name(code) -> str:
+    if code is None or code != code:
+        return "Unknown"
+    return _DISTRICTS.get(code, code)
 
 
 def label(mapping: dict, code) -> str:
