@@ -1,0 +1,505 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { useEffect, useMemo, useState } from "react";
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import type { MapCircle } from "@/components/maps/PointsMap";
+import { Caption, Card, ErrorBox, Field, Metric, Note, PageHeader, Segmented, Select, Spinner, Toggle } from "@/components/ui";
+import { apiPath, getJSON, postJSON, type RiskLevel, useApi } from "@/lib/api";
+import { fmt, RISK_COLOR } from "@/lib/format";
+import { useMeta } from "@/lib/meta";
+
+const PointsMap = dynamic(() => import("@/components/maps/PointsMap"), {
+  ssr: false,
+  loading: () => <div className="grid h-full place-items-center text-sm text-slate-500">Loading the map…</div>,
+});
+
+const LOCAL_RADIUS_M = 300;
+const SCENARIO_COLOR = { A: "#2563eb", B: "#b91c1c" } as const;
+type Key = keyof typeof SCENARIO_COLOR;
+
+type Scenario = {
+  speed_limit: number;
+  urban_or_rural_area: number;
+  road_type: number;
+  junction_detail: number | null;
+  light_conditions: number;
+  weather_conditions: number;
+  road_surface_conditions: number;
+  number_of_vehicles: number;
+  day_of_week: number;
+  hour: number;
+  month: number;
+  driver_age: number;
+  motorcycle: boolean;
+  bicycle: boolean;
+  hgv: boolean;
+  bus: boolean;
+  pedestrian: boolean;
+};
+type Score = { ksi_pct: number; fatal_pct: number; ksi_ratio: number; fatal_ratio: number };
+type Area = {
+  lat: number;
+  lon: number;
+  n: number;
+  fatal: number;
+  ksi_share: number | null;
+  suggest: Partial<Pick<Scenario, "speed_limit" | "road_type" | "urban_or_rural_area" | "junction_detail">>;
+};
+type ModelInfo = {
+  reference: { years: string; n: number; actual_ksi_rate: number };
+  test_results: { recall_fatal?: number; AUC_fatal?: number; precision_fatal?: number };
+  top_features: Record<string, number>;
+};
+
+const DEFAULTS: Record<Key, Scenario> = {
+  A: { speed_limit: 30, urban_or_rural_area: 1, road_type: 6, junction_detail: 13, light_conditions: 1, weather_conditions: 1,
+    road_surface_conditions: 1, number_of_vehicles: 2, day_of_week: 3, hour: 17, month: 6, driver_age: 40,
+    motorcycle: false, bicycle: false, hgv: false, bus: false, pedestrian: false },
+  B: { speed_limit: 60, urban_or_rural_area: 2, road_type: 6, junction_detail: 0, light_conditions: 6, weather_conditions: 1,
+    road_surface_conditions: 2, number_of_vehicles: 1, day_of_week: 7, hour: 23, month: 11, driver_age: 22,
+    motorcycle: true, bicycle: false, hgv: false, bus: false, pedestrian: false },
+};
+
+export function PredictionView() {
+  const [tab, setTab] = useState<"severity" | "forecast">("severity");
+  // The forecast tab mounts the first time it is opened: a Leaflet map created inside a hidden
+  // (display: none) element measures 0 x 0 and draws nothing.
+  const [forecastOpened, setForecastOpened] = useState(false);
+  return (
+    <>
+      <PageHeader title="Prediction">
+        Two models trained on past years and tested on later ones: how severe a collision would be, and which hotspots
+        will see the most harm in 2026-2028.
+      </PageHeader>
+      <div className="mb-4">
+        <Segmented
+          value={tab}
+          onChange={(t) => {
+            setTab(t);
+            if (t === "forecast") setForecastOpened(true);
+          }}
+          options={[
+            { value: "severity", label: "How severe would a collision be?" },
+            { value: "forecast", label: "Which hotspots next (2026-2028)?" },
+          ]}
+        />
+      </div>
+      {/* both stay mounted so each keeps its state when switching */}
+      <div className={tab === "severity" ? "" : "hidden"}>
+        <SeverityTab />
+      </div>
+      <div className={tab === "forecast" ? "" : "hidden"}>{forecastOpened && <ForecastTab />}</div>
+    </>
+  );
+}
+
+// ====================================================================== severity scenarios
+function usePrediction(s: Scenario) {
+  const body = JSON.stringify(s);
+  const [res, setRes] = useState<{ body: string; score?: Score; error?: string }>({ body: "" });
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => {
+      postJSON<Score>("/api/predict", JSON.parse(body), ctrl.signal)
+        .then((score) => setRes({ body, score }))
+        .catch((e: Error) => !ctrl.signal.aborted && setRes((r) => ({ body, score: r.score, error: e.message })));
+    }, 200); // wait for the user to stop moving a slider
+    return () => {
+      clearTimeout(t);
+      ctrl.abort();
+    };
+  }, [body]);
+  return { score: res.score, error: res.body === body ? res.error : undefined, loading: res.body !== body };
+}
+
+function SeverityTab() {
+  const { meta } = useMeta();
+  const model = useApi<ModelInfo>("/api/model");
+  const [scen, setScen] = useState(DEFAULTS);
+  const [target, setTarget] = useState<Key>("A");
+  const [places, setPlaces] = useState<Partial<Record<Key, Area>>>({});
+  const [placing, setPlacing] = useState(false);
+  const [placeError, setPlaceError] = useState<string>();
+
+  const a = usePrediction(scen.A);
+  const b = usePrediction(scen.B);
+  const set = (k: Key) => (patch: Partial<Scenario>) => setScen((s) => ({ ...s, [k]: { ...s[k], ...patch } }));
+
+  async function place(lat: number, lon: number) {
+    setPlacing(true);
+    setPlaceError(undefined);
+    try {
+      const area = await getJSON<Area>(apiPath("/area", { lat, lon, radius: LOCAL_RADIUS_M }));
+      setPlaces((p) => ({ ...p, [target]: area }));
+      set(target)(area.suggest);
+    } catch (e) {
+      setPlaceError((e as Error).message);
+    } finally {
+      setPlacing(false);
+    }
+  }
+
+  const circles = useMemo<MapCircle[]>(
+    () =>
+      (Object.entries(places) as [Key, Area][]).map(([k, p]) => ({
+        id: k,
+        lat: p.lat,
+        lon: p.lon,
+        radius: LOCAL_RADIUS_M,
+        meters: true,
+        color: SCENARIO_COLOR[k],
+        fillOpacity: 0.1,
+        letter: k,
+        tooltip: `Scenario ${k}`,
+      })),
+    [places],
+  );
+  const frameKey = circles.map((c) => `${c.id}${c.lat}${c.lon}`).join("|");
+  const ref = model.data?.reference;
+
+  if (model.error) return <ErrorBox error={model.error} />;
+  return (
+    <div className="space-y-4">
+      <Caption>
+        Describe two collisions and compare them. The gradient-boosting model (trained on 2015-2022, tested on 2023-2025)
+        only uses what is known at the scene. The result is a <b>relative</b> risk: how the scenario ranks among real
+        collisions of the test years.
+      </Caption>
+
+      <Card>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold text-slate-800">Place the scenarios on the map (optional)</h2>
+          <div className="flex items-center gap-2 text-xs text-slate-600">
+            A click places
+            <Segmented value={target} onChange={setTarget} options={[{ value: "A", label: "Scenario A" }, { value: "B", label: "Scenario B" }]} />
+            {placing && <Spinner label="" />}
+          </div>
+        </div>
+        <div className="h-[340px] overflow-hidden rounded-lg border border-slate-200">
+          <PointsMap circles={circles} frameKey={frameKey} onClick={place} maxZoom={14} />
+        </div>
+        <ErrorBox error={placeError} />
+        <Caption>
+          Click a place: the scenario takes the speed limit, road type, area and junction most often recorded within{" "}
+          {LOCAL_RADIUS_M} m there, and shows what really happened at that place.
+        </Caption>
+        <div className="mt-2 grid gap-2 md:grid-cols-2">
+          {(["A", "B"] as Key[]).map((k) => (
+            <PlaceNote key={k} k={k} p={places[k]} gbKsi={ref?.actual_ksi_rate} years={ref?.years} />
+          ))}
+        </div>
+      </Card>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        {(["A", "B"] as Key[]).map((k) => (
+          <ScenarioForm key={k} k={k} s={scen[k]} onChange={set(k)} meta={meta} />
+        ))}
+      </div>
+
+      <Card title="Result">
+        <ErrorBox error={a.error ?? b.error} />
+        {!a.score || !b.score || !ref ? (
+          <Spinner />
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+              <Metric label="A · serious-or-fatal risk" value={`riskier than ${a.score.ksi_pct.toFixed(0)}%`} accent={SCENARIO_COLOR.A}
+                hint={`Riskier than ${a.score.ksi_pct.toFixed(0)}% of the real collisions of ${ref.years}.`} />
+              <Metric label="B · serious-or-fatal risk" value={`riskier than ${b.score.ksi_pct.toFixed(0)}%`} accent={SCENARIO_COLOR.B}
+                hint={`Riskier than ${b.score.ksi_pct.toFixed(0)}% of the real collisions of ${ref.years}.`} />
+              <Metric label="A · fatal risk" value={`${a.score.fatal_ratio.toFixed(1)}× typical`} accent={SCENARIO_COLOR.A}
+                hint="Fatal score divided by the score of the median real collision." />
+              <Metric label="B · fatal risk" value={`${b.score.fatal_ratio.toFixed(1)}× typical`} accent={SCENARIO_COLOR.B}
+                hint={`${(b.score.fatal_ratio / a.score.fatal_ratio).toFixed(1)}× scenario A`} />
+            </div>
+            <div className="mt-4 space-y-3">
+              {([["Serious or fatal", "ksi_pct"], ["Fatal", "fatal_pct"]] as const).map(([name, f]) => (
+                <div key={f}>
+                  <div className="mb-1 text-xs font-medium text-slate-600">{name}: percentile among real {ref.years} collisions</div>
+                  {(["A", "B"] as Key[]).map((k) => {
+                    const v = (k === "A" ? a.score! : b.score!)[f];
+                    return (
+                      <div key={k} className="mb-1 flex items-center gap-2">
+                        <span className="w-4 text-xs font-semibold" style={{ color: SCENARIO_COLOR[k] }}>{k}</span>
+                        <div className="h-4 flex-1 rounded bg-slate-100">
+                          <div className="h-4 rounded transition-all" style={{ width: `${v}%`, background: SCENARIO_COLOR[k] }} />
+                        </div>
+                        <span className="w-10 text-right text-xs tabular-nums text-slate-600">{v.toFixed(0)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+            <Caption>
+              B is {(b.score.fatal_ratio / a.score.fatal_ratio).toFixed(1)}× as likely as A to be fatal, if a collision
+              happens. {(a.loading || b.loading) && "Updating…"}
+            </Caption>
+          </>
+        )}
+      </Card>
+
+      {model.data && <ModelExplainer info={model.data} />}
+    </div>
+  );
+}
+
+function PlaceNote({ k, p, gbKsi, years }: { k: Key; p?: Area; gbKsi?: number; years?: string }) {
+  if (!p) return <p className="text-xs text-slate-500">Scenario {k}: not placed, the form values are used as they are.</p>;
+  if (!p.n)
+    return (
+      <p className="text-xs text-slate-600">
+        Scenario {k} at {p.lat.toFixed(4)}, {p.lon.toFixed(4)}: no recorded collision within {LOCAL_RADIUS_M} m, road
+        fields unchanged.
+      </p>
+    );
+  return (
+    <p className="text-sm text-slate-700">
+      <b style={{ color: SCENARIO_COLOR[k] }}>Scenario {k}</b> at {p.lat.toFixed(4)}, {p.lon.toFixed(4)}: {fmt(p.n)} real
+      collisions within {LOCAL_RADIUS_M} m in 2015-2025, <b>{Math.round(100 * (p.ksi_share ?? 0))}%</b> serious or fatal
+      ({p.fatal} fatal). All of GB in {years}: {gbKsi !== undefined ? `${Math.round(100 * gbKsi)}%` : "…"}.
+    </p>
+  );
+}
+
+function ScenarioForm({
+  k,
+  s,
+  onChange,
+  meta,
+}: {
+  k: Key;
+  s: Scenario;
+  onChange: (p: Partial<Scenario>) => void;
+  meta: ReturnType<typeof useMeta>["meta"];
+}) {
+  const L = meta?.labels;
+  const opts = (t?: Record<string, string>) => Object.entries(t ?? {}).map(([v, l]) => ({ value: Number(v), label: l }));
+  const slider = (name: string, key: "hour" | "month" | "driver_age", min: number, max: number, show = (v: number) => String(v)) => (
+    <Field label={`${name}: ${show(s[key])}`}>
+      <input type="range" min={min} max={max} value={s[key]} onChange={(e) => onChange({ [key]: Number(e.target.value) })} className="w-full accent-slate-800" />
+    </Field>
+  );
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return (
+    <section className="rounded-xl border-2 bg-white p-4 shadow-sm" style={{ borderColor: SCENARIO_COLOR[k] }}>
+      <h2 className="mb-3 text-sm font-semibold" style={{ color: SCENARIO_COLOR[k] }}>Scenario {k}</h2>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Speed limit (mph)">
+          <Select value={s.speed_limit} onChange={(v) => onChange({ speed_limit: v })} options={(meta?.speed_limits ?? [20, 30, 40, 50, 60, 70]).map((v) => ({ value: v, label: String(v) }))} />
+        </Field>
+        <Field label="Area">
+          <Select value={s.urban_or_rural_area} onChange={(v) => onChange({ urban_or_rural_area: v })} options={opts(L?.urban_rural)} />
+        </Field>
+        <Field label="Road type">
+          <Select value={s.road_type} onChange={(v) => onChange({ road_type: v })} options={opts(L?.road_type)} />
+        </Field>
+        <Field label="Junction">
+          <Select
+            value={s.junction_detail ?? -1}
+            onChange={(v) => onChange({ junction_detail: v === -1 ? null : v })}
+            options={[...opts(L?.junction), { value: -1, label: "Unknown" }]}
+          />
+        </Field>
+        <Field label="Light">
+          <Select value={s.light_conditions} onChange={(v) => onChange({ light_conditions: v })} options={opts(L?.light)} />
+        </Field>
+        <Field label="Weather">
+          <Select value={s.weather_conditions} onChange={(v) => onChange({ weather_conditions: v })} options={opts(L?.weather)} />
+        </Field>
+        <Field label="Road surface">
+          <Select value={s.road_surface_conditions} onChange={(v) => onChange({ road_surface_conditions: v })} options={opts(L?.surface)} />
+        </Field>
+        <Field label="Vehicles involved">
+          <Select value={s.number_of_vehicles} onChange={(v) => onChange({ number_of_vehicles: v })} options={Array.from({ length: 10 }, (_, i) => ({ value: i + 1, label: String(i + 1) }))} />
+        </Field>
+        <Field label="Day">
+          <Select value={s.day_of_week} onChange={(v) => onChange({ day_of_week: v })} options={[2, 3, 4, 5, 6, 7, 1].map((d) => ({ value: d, label: L?.day_of_week[String(d)] ?? String(d) }))} />
+        </Field>
+        {slider("Hour", "hour", 0, 23, (v) => `${v}:00`)}
+        {slider("Month", "month", 1, 12, (v) => MONTHS[v - 1])}
+        {slider("Youngest driver's age", "driver_age", 17, 90)}
+      </div>
+      <div className="mt-3">
+        <span className="mb-1 block text-xs font-medium text-slate-600">Involved</span>
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
+          {(["motorcycle", "bicycle", "hgv", "bus", "pedestrian"] as const).map((f) => (
+            <Toggle key={f} checked={s[f]} onChange={(v) => onChange({ [f]: v })} label={f === "hgv" ? "HGV" : f[0].toUpperCase() + f.slice(1)} />
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ModelExplainer({ info }: { info: ModelInfo }) {
+  const { reference: ref, test_results: t } = info;
+  const imp = Object.entries(info.top_features).map(([name, v]) => ({ name: name.replace(/_/g, " "), v }));
+  return (
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card title="How to read this, and what the model can and cannot do">
+        <ul className="list-disc space-y-1.5 pl-5 text-sm text-slate-700">
+          <li>
+            <b>Relative, not a probability.</b> The model was trained with class weights so that it does not ignore the
+            rare fatal cases, so its raw scores are inflated. We show where a scenario ranks among the {fmt(ref.n)} real
+            collisions of {ref.years} instead. &ldquo;Typical&rdquo; = the median collision.
+          </li>
+          <li><b>It assumes a collision happens.</b> It does not say how likely a crash is, only how severe it would be.</li>
+          <li>
+            <b>The place itself is not an input.</b> Clicking the map only fills in the road fields from the collisions
+            recorded there.
+          </li>
+          <li>
+            <b>Test results ({ref.years}, never seen in training):</b> finds {Math.round(100 * (t.recall_fatal ?? 0))}% of
+            fatal collisions, AUC {(t.AUC_fatal ?? 0).toFixed(2)} for fatal vs the rest, but only{" "}
+            {(100 * (t.precision_fatal ?? 0)).toFixed(1)}% of the collisions it flags as fatal are fatal. It ranks risk; it
+            cannot predict a single collision. Accuracy is not shown on purpose: always answering &ldquo;slight&rdquo;
+            would score {Math.round(100 * (1 - ref.actual_ksi_rate))}%.
+          </li>
+          <li><b>Scene-only inputs.</b> Casualty outcomes are never used (they would give the answer away).</li>
+        </ul>
+      </Card>
+      <Card title="What drives the model overall">
+        <ResponsiveContainer width="100%" height={Math.max(200, 26 * imp.length)}>
+          <BarChart data={imp} layout="vertical" margin={{ left: 10, right: 10 }}>
+            <CartesianGrid horizontal={false} stroke="#e2e8f0" />
+            <XAxis type="number" tick={{ fontSize: 11, fill: "#64748b" }} tickLine={false} />
+            <YAxis type="category" dataKey="name" tick={{ fontSize: 11, fill: "#64748b" }} width={130} tickLine={false} axisLine={false} />
+            <Tooltip formatter={(v) => Number(v).toFixed(4)} cursor={{ fill: "#f1f5f9" }} />
+            <Bar dataKey="v" name="Importance" fill="#e15759" radius={[0, 3, 3, 0]} />
+          </BarChart>
+        </ResponsiveContainer>
+        <Caption>Drop in balanced accuracy when the input is shuffled (permutation importance, test years).</Caption>
+      </Card>
+    </div>
+  );
+}
+
+// ====================================================================== hotspot forecast
+type ForecastRow = {
+  forecast_rank: number;
+  cluster_id: number;
+  district_name: string;
+  risk_level: RiskLevel;
+  forecast_score_per_year: number;
+  n_accidents: number;
+  n_fatal: number;
+  n_serious: number;
+  lat: number;
+  lon: number;
+};
+type Forecast = {
+  metrics: {
+    ranking: Record<string, { spearman: number }>;
+    mae: { model?: number; same_as_past?: number; always_the_average?: number };
+    forecast_hotspots: number | null;
+    matched_hotspots: number | null;
+  };
+  counts: { hotspots: number; critical: number; with_forecast: number; critical_with_forecast: number };
+  hotspots: ForecastRow[];
+};
+
+function ForecastTab() {
+  const [n, setN] = useState(50);
+  const [withPast, setWithPast] = useState(false);
+  const { data, error, loading } = useApi<Forecast>(apiPath("/forecast", { n }));
+  const rows = useMemo(() => data?.hotspots ?? [], [data]);
+  const circles = useMemo<MapCircle[]>(() => {
+    const biggest = Math.max(1, ...rows.map((r) => r.forecast_score_per_year));
+    return rows.map((r) => ({
+      id: String(r.cluster_id),
+      lat: r.lat,
+      lon: r.lon,
+      radius: 4 + 10 * Math.sqrt(r.forecast_score_per_year / biggest),
+      color: RISK_COLOR[r.risk_level] ?? "#a0a0a0",
+      tooltip:
+        `<b>#${r.forecast_rank} · hotspot ${r.cluster_id}</b> · ${r.district_name}<br>` +
+        `Forecast ${r.forecast_score_per_year.toFixed(1)} weighted collisions / year<br>` +
+        `Past: ${r.n_accidents} collisions, ${r.n_fatal} fatal, ${r.n_serious} serious (${r.risk_level})`,
+    }));
+  }, [rows]);
+
+  if (error) return <ErrorBox error={error} />;
+  if (!data) return <Spinner />;
+  const rk = data.metrics.ranking;
+  const mae = data.metrics.mae;
+  return (
+    <div className="space-y-4">
+      <Caption>
+        For each hotspot active in 2021-2025, a gradient-boosting model forecasts the severity-weighted collisions per year
+        in 2026-2028 (fatal = 10, serious = 3, slight = 1). Trained on 2015-2019 → 2020-2022 and tested on 2018-2022 →
+        2023-2025.
+      </Caption>
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+        <Metric label="Ranking quality: model" value={rk["Model (gradient boosting)"]?.spearman.toFixed(2) ?? "–"} hint="Spearman correlation on the test years." />
+        <Metric label="Ranking: past collision count" value={rk["Baseline: past collision count"]?.spearman.toFixed(2) ?? "–"} />
+        <Metric label="Level error: model" value={mae.model?.toFixed(2) ?? "–"} hint="Mean absolute error, score per year." />
+        <Metric label="Level error: 'same as the past'" value={mae.same_as_past?.toFixed(2) ?? "–"} />
+      </div>
+      <Note tone="finding">
+        <b>Finding:</b> to rank hotspots, the model does no better than simply counting past collisions. Hotspots are
+        persistent places, and road or vehicle details add little beyond their history. The model is better at the
+        expected level of harm.
+      </Note>
+
+      <Card>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold text-slate-800">Top {n} hotspots by forecast</h2>
+          <div className="flex items-center gap-3">
+            <input type="range" min={10} max={200} step={10} value={n} onChange={(e) => setN(Number(e.target.value))} className="w-48 accent-slate-800" />
+            {loading && <Spinner label="" />}
+            <Toggle checked={withPast} onChange={setWithPast} label="Show past figures" />
+          </div>
+        </div>
+        <div className="h-[460px] overflow-hidden rounded-lg border border-slate-200">
+          <PointsMap circles={circles} frameKey={String(n)} maxZoom={12} />
+        </div>
+        <Caption>
+          Marker size = forecast for 2026-2028; colour = past risk level (dark red = Critical). Hover a marker for its
+          numbers. Gaps in the ranks are forecast hotspots that match no hotspot of the map.
+        </Caption>
+        <div className="mt-3 max-h-[420px] overflow-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="sticky top-0 border-b border-slate-200 bg-white text-xs uppercase text-slate-500">
+              <tr>
+                {["Rank", "Hotspot", "District", "Risk level (past)", "Forecast / year", ...(withPast ? ["Collisions 2015-25", "Fatal", "Serious"] : [])].map((h) => (
+                  <th key={h} className="px-2 py-2 font-medium">{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.cluster_id} className="border-b border-slate-100">
+                  <td className="px-2 py-1.5 tabular-nums">{r.forecast_rank}</td>
+                  <td className="px-2 py-1.5 tabular-nums">{r.cluster_id}</td>
+                  <td className="px-2 py-1.5">{r.district_name}</td>
+                  <td className="px-2 py-1.5">
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="h-2.5 w-2.5 rounded-full" style={{ background: RISK_COLOR[r.risk_level] }} />
+                      {r.risk_level}
+                    </span>
+                  </td>
+                  <td className="px-2 py-1.5 tabular-nums">{r.forecast_score_per_year.toFixed(2)}</td>
+                  {withPast && (
+                    <>
+                      <td className="px-2 py-1.5 tabular-nums">{r.n_accidents}</td>
+                      <td className="px-2 py-1.5 tabular-nums">{r.n_fatal}</td>
+                      <td className="px-2 py-1.5 tabular-nums">{r.n_serious}</td>
+                    </>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <Caption>
+          Forecast ranks are among the {data.metrics.forecast_hotspots ? `${fmt(data.metrics.forecast_hotspots)} ` : ""}
+          hotspots active in 2021-2025; {fmt(data.counts.with_forecast)} of them match a hotspot of the map (
+          {fmt(data.counts.critical_with_forecast)} of the {fmt(data.counts.critical)} Critical ones). Hotspots inactive
+          since 2021 have no forecast.
+        </Caption>
+      </Card>
+    </div>
+  );
+}

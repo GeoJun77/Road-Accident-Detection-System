@@ -1,0 +1,92 @@
+"""API tests against the local database (docker compose up -d, then 05_load_db.py).
+
+Run from the repo root:   python -m pytest backend/tests -q
+They check the API contract and a few facts the report relies on, so a broken load fails loudly.
+"""
+from fastapi.testclient import TestClient
+
+from backend.app.main import app
+
+client = TestClient(app)
+TRAFALGAR = {"lat": 51.5080, "lon": -0.1281}
+
+
+def test_health():
+    r = client.get("/api/health")
+    assert r.status_code == 200 and r.json()["status"] == "ok"
+
+
+def test_meta_counts_and_labels():
+    m = client.get("/api/meta").json()
+    assert m["counts"]["hotspots"] > 10_000
+    assert m["counts"]["critical"] > 0
+    assert len(m["districts"]) > 300
+    assert all(not d["name"].startswith(("E0", "W0", "S1")) for d in m["districts"]), "district without a name"
+    assert m["labels"]["severity"]["1"] == "Fatal"
+
+
+def test_hotspots_default_is_critical():
+    rows = client.get("/api/hotspots").json()
+    assert rows and {r["risk_level"] for r in rows} == {"Critical"}
+    assert all(r["n_period"] >= r["fatal"] + r["serious"] for r in rows)
+
+
+def test_hotspot_detail_and_404():
+    first = client.get("/api/hotspots").json()[0]["cluster_id"]
+    d = client.get(f"/api/hotspots/{first}").json()
+    assert d["hotspot"]["cluster_id"] == first
+    assert len(d["per_year"]) == 11
+    assert sum(y["fatal"] + y["serious"] + y["slight"] for y in d["per_year"]) == d["hotspot"]["n_accidents"]
+    assert client.get("/api/hotspots/-5").status_code == 404
+
+
+def test_filters_are_validated():
+    assert client.get("/api/hotspots", params={"road_user": "x; DROP TABLE collision"}).status_code == 422
+    assert client.get("/api/hotspots", params={"y0": 2024, "y1": 2016}).status_code == 422
+    assert client.get("/api/stats", params={"district": "1 OR 1=1"}).status_code == 422
+    assert client.get("/api/search", params={**TRAFALGAR, "severity": [4]}).status_code == 422
+
+
+def test_search_is_ranked_severity_then_distance():
+    r = client.get("/api/search", params={**TRAFALGAR, "radius": 500}).json()
+    res = r["results"]
+    assert r["total"] == len(res) > 100
+    keys = [(x["accident_severity"], x["distance_m"]) for x in res]
+    assert keys == sorted(keys, key=lambda k: (k[0], k[1]))     # ties on distance are broken by date
+    assert all(x["distance_m"] <= 500 for x in res)
+
+
+def test_search_filters():
+    fatal = client.get("/api/search", params={**TRAFALGAR, "radius": 1000, "severity": [1]}).json()
+    assert fatal["total"] == fatal["fatal"] and fatal["total"] > 0
+    peds = client.get("/api/search", params={**TRAFALGAR, "road_user": "pedestrian"}).json()
+    allc = client.get("/api/search", params=TRAFALGAR).json()
+    assert 0 < peds["total"] < allc["total"]
+
+
+def test_stats_gb_and_district():
+    gb = client.get("/api/stats").json()
+    assert gb["totals"]["collisions"] == 1_251_627
+    assert len(gb["per_year"]) == 11 and "districts" in gb
+    code = gb["districts"][0]["district"]
+    one = client.get("/api/stats", params={"district": code}).json()
+    assert one["totals"]["collisions"] < gb["totals"]["collisions"] and "districts" not in one
+
+
+def test_predict_ranks_risky_scenario_higher():
+    calm = {"speed_limit": 30, "light_conditions": 1, "junction_detail": 13, "hour": 17, "driver_age": 40}
+    risky = {"speed_limit": 60, "urban_or_rural_area": 2, "light_conditions": 6, "road_surface_conditions": 2,
+             "number_of_vehicles": 1, "day_of_week": 7, "hour": 23, "month": 11, "motorcycle": True,
+             "driver_age": 22}
+    a = client.post("/api/predict", json=calm).json()
+    b = client.post("/api/predict", json=risky).json()
+    assert 0 <= a["ksi_pct"] <= 100 and b["fatal_ratio"] > 3 * a["fatal_ratio"]
+    assert client.post("/api/predict", json={"road_type": 4}).status_code == 422
+
+
+def test_area_and_forecast():
+    a = client.get("/api/area", params=TRAFALGAR).json()
+    assert a["n"] > 0 and a["suggest"]["speed_limit"] in (20, 30)
+    fc = client.get("/api/forecast", params={"n": 20}).json()
+    ranks = [h["forecast_rank"] for h in fc["hotspots"]]
+    assert len(ranks) == 20 and ranks == sorted(ranks)
