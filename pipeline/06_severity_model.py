@@ -147,8 +147,18 @@ def main():
     py = pd.DataFrame(py).set_index("year"); print("Per test year:"); print(py.round(3).to_string())
 
     # save model + results first, so nothing is lost if the (slower) importance step is interrupted
-    joblib.dump({"pipeline": pipe, "features": feats, "classes": list(pipe.classes_)}, PROCESSED / "severity_model.joblib")
-    out = {"features": feats, "scene_only": not USE_CASUALTY_FEATURES,
+    # Reference distribution of the model's scores on real, unseen collisions (test years). The class
+    # weights make the raw scores uncalibrated, so the dashboard shows a scenario as a percentile of
+    # these real collisions ("riskier than X% of 2023-2025 collisions"), never as a probability.
+    q = np.linspace(0, 1, 201)
+    reference = {"years": f"{te.accident_year.min()}-{te.accident_year.max()}", "n": int(len(yte)),
+                 "quantile_levels": q.round(3).tolist(),
+                 "ksi_score_quantiles": np.quantile(proba[:, 0] + proba[:, 1], q).tolist(),
+                 "fatal_score_quantiles": np.quantile(proba[:, 0], q).tolist(),
+                 "actual_ksi_rate": float((yte <= 2).mean()), "actual_fatal_rate": float((yte == 1).mean())}
+    joblib.dump({"pipeline": pipe, "features": feats, "classes": list(pipe.classes_), "reference": reference},
+                PROCESSED / "severity_model.joblib")
+    out = {"features": feats, "scene_only": not USE_CASUALTY_FEATURES, "reference": reference,
            "test_results": res.round(4).to_dict(orient="index"), "per_year": py.round(4).to_dict(orient="index")}
     (TAB / "severity_model_results.json").write_text(json.dumps(out, indent=2))
     print(f"  model and results saved ({time.time() - t0:.0f}s)", flush=True)

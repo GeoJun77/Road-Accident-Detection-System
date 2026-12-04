@@ -1,0 +1,15 @@
+.git
+.venv
+venv
+__pycache__
+*.py[cod]
+.env
+.streamlit/secrets.toml
+data
+notebooks
+frontend
+backend
+docs
+reports/figures
+*.csv
+*.parquet
