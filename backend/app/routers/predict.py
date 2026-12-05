@@ -72,9 +72,12 @@ def area(lat: float = Query(..., ge=49.0, le=61.0), lon: float = Query(..., ge=-
 def forecast(n: int = Query(50, ge=10, le=200)):
     """Top hotspots by forecast severity-weighted collisions per year in 2026-2028, with the test metrics."""
     fr = results("hotspot_forecast_results")
+    # forecast_rank counts all forecast places, some of which match no hotspot of the map (they gave
+    # gaps: 1, 4, 5...). `rank` re-numbers the hotspots of the map without gaps; both are returned.
     rows = fetch("""
-        SELECT forecast_rank, cluster_id, district, risk_level, forecast_score_per_year,
-               n_accidents, n_fatal, n_serious, ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lon
+        SELECT row_number() OVER (ORDER BY forecast_rank) AS rank, forecast_rank, cluster_id, district,
+               risk_level, forecast_score_per_year, n_accidents, n_fatal, n_serious,
+               ST_Y(geom::geometry) AS lat, ST_X(geom::geometry) AS lon
         FROM hotspot WHERE forecast_rank IS NOT NULL ORDER BY forecast_rank LIMIT :n""", {"n": n})
     return {
         "metrics": {"ranking": fr.get("ranking_metrics", {}), "mae": fr.get("mae", {}),

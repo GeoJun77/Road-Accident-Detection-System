@@ -90,3 +90,4 @@ def test_area_and_forecast():
     fc = client.get("/api/forecast", params={"n": 20}).json()
     ranks = [h["forecast_rank"] for h in fc["hotspots"]]
     assert len(ranks) == 20 and ranks == sorted(ranks)
+    assert [h["rank"] for h in fc["hotspots"]] == list(range(1, 21))      # no gaps on the map's hotspots

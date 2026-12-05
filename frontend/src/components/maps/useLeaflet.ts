@@ -29,7 +29,24 @@ if (!(canvasProto._redraw as { patched?: boolean }).patched) {
   canvasProto._redraw = safe;
 }
 
-const OSM_URL ="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
+// Same family of bug: a zoom animation ends 250 ms after it starts (a timer), and if the map was removed
+// meanwhile, Leaflet reads the position of a pane that no longer exists ("reading '_leaflet_pos'").
+type MapInternals = { _mapPane?: HTMLElement; _animatingZoom?: boolean; _onZoomTransitionEnd: () => void };
+const mapProto = L.Map.prototype as unknown as MapInternals;
+if (!(mapProto._onZoomTransitionEnd as { patched?: boolean }).patched) {
+  const end = mapProto._onZoomTransitionEnd;
+  const safeEnd = function (this: MapInternals) {
+    if (!this._mapPane) {
+      this._animatingZoom = false;
+      return;
+    }
+    end.call(this);
+  };
+  (safeEnd as { patched?: boolean }).patched = true;
+  mapProto._onZoomTransitionEnd = safeEnd;
+}
+
+const OSM_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 const OSM_ATTRIBUTION = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
 
 export function useLeaflet(initial: { center?: [number, number]; zoom?: number } = {}) {

@@ -184,9 +184,9 @@ function SeverityTab() {
           Click a place: the scenario takes the speed limit, road type, area and junction most often recorded within{" "}
           {LOCAL_RADIUS_M} m there, and shows what really happened at that place.
         </Caption>
-        <div className="mt-2 grid gap-2 md:grid-cols-2">
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
           {(["A", "B"] as Key[]).map((k) => (
-            <PlaceNote key={k} k={k} p={places[k]} gbKsi={ref?.actual_ksi_rate} years={ref?.years} />
+            <PlaceNote key={k} k={k} p={places[k]} score={(k === "A" ? a : b).score} gbKsi={ref?.actual_ksi_rate} years={ref?.years} />
           ))}
         </div>
       </Card>
@@ -245,21 +245,47 @@ function SeverityTab() {
   );
 }
 
-function PlaceNote({ k, p, gbKsi, years }: { k: Key; p?: Area; gbKsi?: number; years?: string }) {
-  if (!p) return <p className="text-xs text-slate-500">Scenario {k}: not placed, the form values are used as they are.</p>;
-  if (!p.n)
-    return (
-      <p className="text-xs text-slate-600">
-        Scenario {k} at {p.lat.toFixed(4)}, {p.lon.toFixed(4)}: no recorded collision within {LOCAL_RADIUS_M} m, road
-        fields unchanged.
-      </p>
-    );
+/** One scenario's place, one fact per line: where, what really happened there, and the model's answer. */
+function PlaceNote({ k, p, score, gbKsi, years }: { k: Key; p?: Area; score?: Score; gbKsi?: number; years?: string }) {
+  const rows: [string, React.ReactNode][] = [];
+  if (p) {
+    rows.push(["Latitude", p.lat.toFixed(5)], ["Longitude", p.lon.toFixed(5)]);
+    rows.push([
+      `Between 2015 and 2025, within ${LOCAL_RADIUS_M} m`,
+      p.n ? (
+        <>
+          {fmt(p.n)} collisions, <b>{Math.round(100 * (p.ksi_share ?? 0))}%</b> serious or fatal ({p.fatal} fatal)
+        </>
+      ) : (
+        "no recorded collision: road fields unchanged"
+      ),
+    ]);
+  } else {
+    rows.push(["Place", "not placed: the form values are used as they are"]);
+  }
+  rows.push([`All of GB in ${years ?? "…"}`, gbKsi !== undefined ? `${Math.round(100 * gbKsi)}% serious or fatal` : "…"]);
+  rows.push([
+    "Prediction",
+    score ? (
+      <>
+        riskier than <b>{score.ksi_pct.toFixed(0)}%</b> of real collisions · fatal risk <b>{score.fatal_ratio.toFixed(1)}×</b> typical
+      </>
+    ) : (
+      "…"
+    ),
+  ]);
   return (
-    <p className="text-sm text-slate-700">
-      <b style={{ color: SCENARIO_COLOR[k] }}>Scenario {k}</b> at {p.lat.toFixed(4)}, {p.lon.toFixed(4)}: {fmt(p.n)} real
-      collisions within {LOCAL_RADIUS_M} m in 2015-2025, <b>{Math.round(100 * (p.ksi_share ?? 0))}%</b> serious or fatal
-      ({p.fatal} fatal). All of GB in {years}: {gbKsi !== undefined ? `${Math.round(100 * gbKsi)}%` : "…"}.
-    </p>
+    <div className="rounded-lg border-l-4 bg-slate-50 px-3 py-2" style={{ borderColor: SCENARIO_COLOR[k] }}>
+      <div className="mb-1 text-sm font-semibold" style={{ color: SCENARIO_COLOR[k] }}>Scenario {k}</div>
+      <dl className="space-y-0.5 text-sm">
+        {rows.map(([name, value]) => (
+          <div key={name} className="flex flex-wrap gap-x-2">
+            <dt className="text-slate-500">{name}:</dt>
+            <dd className="text-slate-800">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
   );
 }
 
@@ -378,6 +404,7 @@ function ModelExplainer({ info }: { info: ModelInfo }) {
 
 // ====================================================================== hotspot forecast
 type ForecastRow = {
+  rank: number;
   forecast_rank: number;
   cluster_id: number;
   district_name: string;
@@ -400,11 +427,40 @@ type Forecast = {
   hotspots: ForecastRow[];
 };
 
+type SortKey = "rank" | "cluster_id" | "district_name" | "risk_level" | "forecast_score_per_year" | "n_accidents" | "n_fatal" | "n_serious";
+/** Most severe first when sorting by risk level ascending. */
+const RISK_ORDER: Record<RiskLevel, number> = { Critical: 0, High: 1, Medium: 2, Low: 3 };
+
 function ForecastTab() {
   const [n, setN] = useState(50);
   const [withPast, setWithPast] = useState(false);
   const { data, error, loading } = useApi<Forecast>(apiPath("/forecast", { n }));
   const rows = useMemo(() => data?.hotspots ?? [], [data]);
+  const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "rank", desc: false });
+  const columns: { key: SortKey; label: string; desc: boolean; title?: string }[] = [
+    { key: "rank", label: "Rank", desc: false },
+    { key: "cluster_id", label: "Hotspot", desc: false },
+    { key: "district_name", label: "District", desc: false },
+    { key: "risk_level", label: "Risk level (past)", desc: false },
+    { key: "forecast_score_per_year", label: "Expected harm / year", desc: true,
+      title: "Severity-weighted collisions per year expected in 2026-2028: fatal 10, serious 3, slight 1" },
+    ...(withPast
+      ? ([
+          { key: "n_accidents", label: "Collisions 2015-25", desc: true },
+          { key: "n_fatal", label: "Fatal", desc: true },
+          { key: "n_serious", label: "Serious", desc: true },
+        ] as const)
+      : []),
+  ];
+  const sorted = useMemo(() => {
+    const value = (r: ForecastRow) => (sort.key === "risk_level" ? RISK_ORDER[r.risk_level] : r[sort.key]);
+    return [...rows].sort((x, y) => {
+      const a = value(x);
+      const b = value(y);
+      const c = typeof a === "string" ? a.localeCompare(b as string) : (a as number) - (b as number);
+      return (sort.desc ? -c : c) || x.rank - y.rank;
+    });
+  }, [rows, sort]);
   const circles = useMemo<MapCircle[]>(() => {
     const biggest = Math.max(1, ...rows.map((r) => r.forecast_score_per_year));
     return rows.map((r) => ({
@@ -414,8 +470,8 @@ function ForecastTab() {
       radius: 4 + 10 * Math.sqrt(r.forecast_score_per_year / biggest),
       color: RISK_COLOR[r.risk_level] ?? "#a0a0a0",
       tooltip:
-        `<b>#${r.forecast_rank} · hotspot ${r.cluster_id}</b> · ${r.district_name}<br>` +
-        `Forecast ${r.forecast_score_per_year.toFixed(1)} weighted collisions / year<br>` +
+        `<b>#${r.rank} · hotspot ${r.cluster_id}</b> · ${r.district_name}<br>` +
+        `Expected harm: ${r.forecast_score_per_year.toFixed(1)} points / year (fatal 10, serious 3, slight 1)<br>` +
         `Past: ${r.n_accidents} collisions, ${r.n_fatal} fatal, ${r.n_serious} serious (${r.risk_level})`,
     }));
   }, [rows]);
@@ -456,22 +512,37 @@ function ForecastTab() {
           <PointsMap circles={circles} frameKey={String(n)} maxZoom={12} />
         </div>
         <Caption>
-          Marker size = forecast for 2026-2028; colour = past risk level (dark red = Critical). Hover a marker for its
-          numbers. Gaps in the ranks are forecast hotspots that match no hotspot of the map.
+          Marker size = expected harm in 2026-2028; colour = past risk level (dark red = Critical). Hover a marker for
+          its numbers.
         </Caption>
+        <Note>
+          <b>Expected harm / year</b> = the severity-weighted collisions the model expects each year in 2026-2028,
+          counting a fatal collision as 10 points, a serious one as 3 and a slight one as 1. For example 15 points could
+          be one fatal and five slight collisions a year, or five serious ones.
+        </Note>
         <div className="mt-3 max-h-[420px] overflow-auto">
           <table className="w-full text-left text-sm">
             <thead className="sticky top-0 border-b border-slate-200 bg-white text-xs uppercase text-slate-500">
               <tr>
-                {["Rank", "Hotspot", "District", "Risk level (past)", "Forecast / year", ...(withPast ? ["Collisions 2015-25", "Fatal", "Serious"] : [])].map((h) => (
-                  <th key={h} className="px-2 py-2 font-medium">{h}</th>
+                {columns.map((c) => (
+                  <th key={c.key} className="px-2 py-2 font-medium">
+                    <button
+                      type="button"
+                      onClick={() => setSort((s) => ({ key: c.key, desc: s.key === c.key ? !s.desc : c.desc }))}
+                      className="inline-flex items-center gap-1 uppercase hover:text-slate-900"
+                      title={c.title}
+                    >
+                      {c.label}
+                      <span className="text-slate-400">{sort.key === c.key ? (sort.desc ? "▼" : "▲") : "↕"}</span>
+                    </button>
+                  </th>
                 ))}
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
+              {sorted.map((r) => (
                 <tr key={r.cluster_id} className="border-b border-slate-100">
-                  <td className="px-2 py-1.5 tabular-nums">{r.forecast_rank}</td>
+                  <td className="px-2 py-1.5 tabular-nums">{r.rank}</td>
                   <td className="px-2 py-1.5 tabular-nums">{r.cluster_id}</td>
                   <td className="px-2 py-1.5">{r.district_name}</td>
                   <td className="px-2 py-1.5">
@@ -494,10 +565,11 @@ function ForecastTab() {
           </table>
         </div>
         <Caption>
-          Forecast ranks are among the {data.metrics.forecast_hotspots ? `${fmt(data.metrics.forecast_hotspots)} ` : ""}
-          hotspots active in 2021-2025; {fmt(data.counts.with_forecast)} of them match a hotspot of the map (
-          {fmt(data.counts.critical_with_forecast)} of the {fmt(data.counts.critical)} Critical ones). Hotspots inactive
-          since 2021 have no forecast.
+          Ranks count the {fmt(data.counts.with_forecast)} hotspots of the map that have a forecast (
+          {fmt(data.counts.critical_with_forecast)} of the {fmt(data.counts.critical)} Critical ones). The model forecast{" "}
+          {data.metrics.forecast_hotspots ? fmt(data.metrics.forecast_hotspots) : "more"} places active in 2021-2025;
+          the others match no hotspot of the map. Hotspots inactive since 2021 have no forecast. Click a column title to
+          sort.
         </Caption>
       </Card>
     </div>
