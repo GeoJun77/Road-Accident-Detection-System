@@ -59,7 +59,7 @@ const STEPS: [string, string][] = [
   ["Hotspots", "HDBSCAN per district on 100 m grid cells (metres)"],
   ["Risk score", "severity-weighted rate → percentile → risk level"],
   ["Models", "severity classifier (calibrated), 3-year hotspot forecast"],
-  ["PostGIS", "1.25 M collisions, 10,700 hotspots, spatial indexes"],
+  ["PostGIS", "1.25 M collisions, 10,915 hotspots, spatial indexes"],
   ["API + web", "FastAPI + Next.js: map, search, statistics, prediction"],
 ];
 
