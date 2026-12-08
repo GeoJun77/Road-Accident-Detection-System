@@ -8,8 +8,10 @@ front end and Caddy, which serves HTTPS with a free Let's Encrypt certificate. O
 browser ──https──▶ Caddy :443 ──▶ web (Next.js :3000) ──/api/*──▶ api (FastAPI :8000) ──▶ db (PostGIS)
 ```
 
-Cost: a Standard_B2s VM (2 vCPU, 4 GB) is paid from the $100 student credit, roughly $30-40 a
-month (check the price the portal shows). Stopping the VM ("Stop", which deallocates it) stops the
+Live at https://roadsafety-rtu.austriaeast.cloudapp.azure.com (Austria East, Standard_B2als_v2).
+
+Cost: a Standard_B2als_v2 VM (2 vCPU AMD x64, 4 GB) is paid from the $100 student credit, about
+$32 a month in Austria East (check the price the portal shows). Stopping the VM ("Stop", which deallocates it) stops the
 compute charge; the disk keeps costing a little.
 
 ## 1. On your machine: SSH key and files to upload
@@ -33,11 +35,11 @@ portal.azure.com → **Virtual machines** → **Create** → **Azure virtual mac
 | Subscription | Azure for Students |
 | Resource group | Create new: `roadsafety-rg` |
 | Virtual machine name | `roadsafety-vm` |
-| Region | `(Europe) Sweden Central` or `North Europe`; if refused, another region the list allows |
+| Region | one the student policy allows (see below); we use **Austria East** |
 | Availability options | No infrastructure redundancy required |
 | Security type | Standard |
 | Image | **Ubuntu Server 24.04 LTS - x64 Gen2** |
-| Size | **Standard_B2s** (2 vCPU, 4 GiB) |
+| Size | **Standard_B2als_v2** (2 vCPU, 4 GiB); Standard_B2ls_v2 or B2s also fit. Avoid `p` sizes (ARM) and 1 GiB sizes |
 | Authentication type | SSH public key |
 | Username | `azureuser` |
 | SSH public key source | Use existing public key → paste the `.pub` line |
@@ -46,9 +48,19 @@ portal.azure.com → **Virtual machines** → **Create** → **Azure virtual mac
 
 **Review + create** → **Create**.
 
+Azure for Students only allows a few regions (`RequestDisallowedByAzure` otherwise). List them in
+Cloud Shell (Bash, no storage account needed):
+
+```bash
+az policy assignment list --disable-scope-strict-match --query "[].parameters.listOfAllowedLocations.value" -o tsv
+```
+
+In December 2026 this gave norwayeast, spaincentral, francecentral, austriaeast, italynorth.
+Not every size exists in every region: B2als_v2 was missing in France Central.
+
 Then give the VM a stable name (needed for HTTPS): open the VM → **Overview** → click the **Public
 IP address** → **Configuration** → **DNS name label**: e.g. `roadsafety-rtu` → **Save**. The site
-address becomes `roadsafety-rtu.<region>.cloudapp.azure.com`. In the same page set the IP
+address becomes `roadsafety-rtu.austriaeast.cloudapp.azure.com`. In the same page set the IP
 **Assignment** to **Static** so it does not change when the VM is stopped.
 
 Budget alert: **Cost Management** → **Budgets** → **Add**: monthly, $40, email alert at 80%.
@@ -56,7 +68,7 @@ Budget alert: **Cost Management** → **Budgets** → **Add**: monthly, $40, ema
 ## 3. Upload the files
 
 ```bash
-VM=azureuser@roadsafety-rtu.<region>.cloudapp.azure.com
+VM=azureuser@roadsafety-rtu.austriaeast.cloudapp.azure.com
 scp -i ~/.ssh/azure_rtu /tmp/roadsafety.tgz $VM:~
 ssh -i ~/.ssh/azure_rtu $VM 'mkdir -p app/deploy/dump app/models && tar -xzf roadsafety.tgz -C app'
 scp -i ~/.ssh/azure_rtu deploy/dump/roadsafety.dump $VM:~/app/deploy/dump/
@@ -66,10 +78,10 @@ scp -i ~/.ssh/azure_rtu models/severity_model.joblib models/severity_calibration
 ## 4. On the VM: Docker, configuration, start
 
 ```bash
-ssh -i ~/.ssh/azure_rtu azureuser@roadsafety-rtu.<region>.cloudapp.azure.com
+ssh -i ~/.ssh/azure_rtu azureuser@roadsafety-rtu.austriaeast.cloudapp.azure.com
 
 # Docker from the Ubuntu repositories
-sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2
+sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 docker-buildx
 sudo usermod -aG docker $USER && newgrp docker
 
 # 2 GB of swap: the Next.js build needs it on a 4 GB machine
@@ -78,7 +90,7 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 
 cd ~/app
 cp deploy/.env.prod.example .env
-sed -i "s|^SITE_ADDRESS=.*|SITE_ADDRESS=roadsafety-rtu.<region>.cloudapp.azure.com|" .env
+sed -i "s|^SITE_ADDRESS=.*|SITE_ADDRESS=roadsafety-rtu.austriaeast.cloudapp.azure.com|" .env
 sed -i "s|^POSTGRES_PASSWORD=.*|POSTGRES_PASSWORD=$(openssl rand -hex 24)|" .env
 
 docker compose -f docker-compose.prod.yml up -d --build db      # database first
@@ -87,7 +99,7 @@ docker compose -f docker-compose.prod.yml up -d --build         # api, web, cadd
 docker compose -f docker-compose.prod.yml ps
 ```
 
-Open `https://roadsafety-rtu.<region>.cloudapp.azure.com`. The first visit can take a few seconds
+Open `https://roadsafety-rtu.austriaeast.cloudapp.azure.com`. The first visit can take a few seconds
 while Caddy obtains the certificate.
 
 ## Everyday commands (on the VM, in ~/app)
@@ -97,7 +109,7 @@ while Caddy obtains the certificate.
 | Status | `docker compose -f docker-compose.prod.yml ps` |
 | Logs | `docker compose -f docker-compose.prod.yml logs -f --tail 50 api` (or `web`, `caddy`) |
 | Restart | `docker compose -f docker-compose.prod.yml restart` |
-| Deploy new code | upload a new `git archive`, extract over `~/app`, then `docker compose -f docker-compose.prod.yml up -d --build` |
+| Deploy new code | on your machine, after a commit: `./deploy/update.sh` (keeps the database and models) |
 | API health | `curl -s https://<site>/api/health` |
 
 The containers restart on their own after a VM reboot (`restart: unless-stopped`).
