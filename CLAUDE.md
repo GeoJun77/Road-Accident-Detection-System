@@ -64,6 +64,7 @@ be re-run alone and the two of us can work in parallel. Run from the repo root
 | `07_hotspot_forecast.py` | 3-year forecast per hotspot |
 | `08_ranking_eval.py` | the hotspot ranking scored as IR: precision@k, recall@k, nDCG@k, harm@k |
 | `labels.py` | official STATS20 label tables (Meganath); `--check` finds unlabelled codes |
+| `run_all.py` | runs the stages in order, stops at the first failure (`--from 04`, `--only 06 06b`, `--list`) |
 
 `pipeline/config.py` holds every parameter. `DATASET` switches between `"dev"`
 (small last-5-years files) and `"full"`. Always develop on `"dev"`.
