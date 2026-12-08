@@ -1,3 +1,5 @@
+# Local database for the pipeline and the dev servers:  docker compose up -d
+# The production stack (database + API + web + HTTPS) is docker-compose.prod.yml.
 services:
   db:
     image: postgis/postgis:16-3.4
@@ -15,20 +17,6 @@ services:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-roaduser}"]
       interval: 5s
       retries: 10
-
-  # Streamlit dashboard. Not started by a plain `docker compose up -d` (the database alone is enough
-  # for the pipeline). Start both with:  docker compose --profile app up -d --build
-  dashboard:
-    build: .
-    container_name: roadsafety-dashboard
-    profiles: ["app"]
-    environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-roaduser}:${POSTGRES_PASSWORD:-changeme}@db:5432/${POSTGRES_DB:-roadsafety}
-    ports:
-      - "8501:8501"
-    depends_on:
-      db:
-        condition: service_healthy
 
 volumes:
   pgdata:

@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from .db import engine
 from .model import load_model
-from .routers import hotspots, meta, predict, search, stats
+from .routers import geocode, hotspots, meta, predict, search, stats
 
 app = FastAPI(
     title="Road Accident Hotspots API",
@@ -26,7 +26,7 @@ origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:300
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST"], allow_headers=["*"])
 app.add_middleware(GZipMiddleware, minimum_size=1000)    # hotspot and search lists compress ~10x
 
-for r in (meta.router, hotspots.router, search.router, stats.router, predict.router):
+for r in (meta.router, hotspots.router, search.router, geocode.router, stats.router, predict.router):
     app.include_router(r, prefix="/api")
 
 

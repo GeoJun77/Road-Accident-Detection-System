@@ -2,20 +2,38 @@
 
 Run from the repo root:   python -m pytest backend/tests -q
 They check the API contract and a few facts the report relies on, so a broken load fails loudly.
+Tests marked needs_db are skipped when no loaded database is reachable (GitHub Actions has none: the
+data is not in git); the others (labels, model, input validation) run everywhere.
 """
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
+from backend.app.db import engine
 from backend.app.main import app
 
 client = TestClient(app)
+
+
+def _db_loaded() -> bool:
+    try:
+        with engine.connect() as conn:
+            return conn.execute(text("SELECT count(*) FROM collision")).scalar() > 0
+    except Exception:
+        return False
+
+
+needs_db = pytest.mark.skipif(not _db_loaded(), reason="no loaded database (run locally after 05_load_db.py)")
 TRAFALGAR = {"lat": 51.5080, "lon": -0.1281}
 
 
+@needs_db
 def test_health():
     r = client.get("/api/health")
     assert r.status_code == 200 and r.json()["status"] == "ok"
 
 
+@needs_db
 def test_meta_counts_and_labels():
     m = client.get("/api/meta").json()
     assert m["counts"]["hotspots"] > 10_000
@@ -25,12 +43,14 @@ def test_meta_counts_and_labels():
     assert m["labels"]["severity"]["1"] == "Fatal"
 
 
+@needs_db
 def test_hotspots_default_is_critical():
     rows = client.get("/api/hotspots").json()
     assert rows and {r["risk_level"] for r in rows} == {"Critical"}
     assert all(r["n_period"] >= r["fatal"] + r["serious"] for r in rows)
 
 
+@needs_db
 def test_hotspot_detail_and_404():
     first = client.get("/api/hotspots").json()[0]["cluster_id"]
     d = client.get(f"/api/hotspots/{first}").json()
@@ -40,6 +60,7 @@ def test_hotspot_detail_and_404():
     assert client.get("/api/hotspots/-5").status_code == 404
 
 
+@needs_db
 def test_filters_are_validated():
     assert client.get("/api/hotspots", params={"road_user": "x; DROP TABLE collision"}).status_code == 422
     assert client.get("/api/hotspots", params={"y0": 2024, "y1": 2016}).status_code == 422
@@ -47,6 +68,7 @@ def test_filters_are_validated():
     assert client.get("/api/search", params={**TRAFALGAR, "severity": [4]}).status_code == 422
 
 
+@needs_db
 def test_search_is_ranked_severity_then_distance():
     r = client.get("/api/search", params={**TRAFALGAR, "radius": 500}).json()
     res = r["results"]
@@ -56,6 +78,7 @@ def test_search_is_ranked_severity_then_distance():
     assert all(x["distance_m"] <= 500 for x in res)
 
 
+@needs_db
 def test_search_filters():
     fatal = client.get("/api/search", params={**TRAFALGAR, "radius": 1000, "severity": [1]}).json()
     assert fatal["total"] == fatal["fatal"] and fatal["total"] > 0
@@ -64,6 +87,7 @@ def test_search_filters():
     assert 0 < peds["total"] < allc["total"]
 
 
+@needs_db
 def test_stats_gb_and_district():
     gb = client.get("/api/stats").json()
     assert gb["totals"]["collisions"] == 1_251_627
@@ -86,6 +110,7 @@ def test_predict_ranks_risky_scenario_higher():
     assert client.post("/api/predict", json={"road_type": 4}).status_code == 422
 
 
+@needs_db
 def test_area_and_forecast():
     a = client.get("/api/area", params=TRAFALGAR).json()
     assert a["n"] > 0 and a["suggest"]["speed_limit"] in (20, 30)
@@ -113,3 +138,9 @@ def test_labels_match_the_official_tables():
              (L.SURFACE, off.ROAD_SURFACE_CONDITIONS), (L.URBAN_RURAL, off.URBAN_OR_RURAL_AREA)]
     for ours, official in pairs:
         assert set(ours) <= set(official), set(ours) - set(official)
+
+
+def test_geocode_rejects_bad_input():
+    """Validation happens before any call to postcodes.io."""
+    assert client.get("/api/geocode", params={"q": "a;drop table"}).status_code == 422
+    assert client.get("/api/geocode", params={"q": "x"}).status_code == 422

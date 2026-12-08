@@ -18,3 +18,63 @@ body {
 .leaflet-container {
   font-family: var(--font-geist-sans), Arial, sans-serif;
 }
+
+/* ------------------------------------------------------------------ night mode
+   The <html> element gets class "dark" (toggle in the nav, remembered in localStorage, default = the
+   device setting). Instead of a dark: variant on every component, the palette itself is swapped:
+   Tailwind v4 utilities read CSS variables, so white becomes the card colour and the slate scale is
+   reversed (light text on dark backgrounds). Unlayered rules here win over Tailwind's theme layer. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+.dark {
+  color-scheme: dark;
+  --color-white: #111a2e;
+  --color-slate-50: #070b16;
+  --color-slate-100: #1c2638;
+  --color-slate-200: #2a364b;
+  --color-slate-300: #3d4a61;
+  --color-slate-400: #64748b;
+  --color-slate-500: #94a3b8;
+  --color-slate-600: #b6c2d3;
+  --color-slate-700: #d5dde8;
+  --color-slate-800: #e8edf4;
+  --color-slate-900: #f4f7fb;
+  --color-slate-950: #ffffff;
+  /* tinted notes: dark tint background, light text */
+  --color-sky-50: #0b2536;   --color-sky-200: #164e6e;   --color-sky-700: #7dd3fc;  --color-sky-900: #e0f2fe;
+  --color-amber-50: #2d1d06; --color-amber-200: #7c4a0b; --color-amber-900: #fef3c7;
+  --color-violet-50: #1f1638; --color-violet-200: #4c3a8a; --color-violet-900: #ede9fe;
+  --color-red-50: #3a1010;   --color-red-200: #7f1d1d;   --color-red-700: #fca5a5;  --color-red-800: #fecaca;
+}
+
+/* map tiles: an inverted OpenStreetMap reads as a dark map; markers keep their colours */
+.dark .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.85) contrast(0.9);
+}
+.dark .leaflet-container { background: #0b1220; }
+.dark .leaflet-bar a,
+.dark .leaflet-control-attribution {
+  background: #1c2638;
+  color: #e8edf4;
+  border-color: #2a364b;
+}
+.dark .leaflet-control-attribution a { color: #7dd3fc; }
+.dark .leaflet-tooltip {
+  background: #111a2e;
+  color: #e8edf4;
+  border-color: #2a364b;
+}
+.dark .leaflet-tooltip-top::before { border-top-color: #111a2e; }
+
+/* charts (Recharts sets these colours as SVG attributes, which CSS variables cannot reach) */
+.dark .recharts-cartesian-grid line { stroke: #2a364b; }
+.dark .recharts-tooltip-cursor { fill: #1c2638; }
+.dark .recharts-default-tooltip {
+  background: #111a2e !important;
+  border-color: #2a364b !important;
+  color: #e8edf4;
+}
+.dark .recharts-legend-item-text { color: #b6c2d3 !important; }
+
+/* coloured numbers (dark red "Fatal"...) are lightened so they stay readable on dark cards */
+.dark [data-accent] { color: color-mix(in srgb, var(--accent) 55%, white) !important; }

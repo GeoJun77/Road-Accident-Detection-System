@@ -25,7 +25,11 @@ export function Metric({ label, value, hint, accent }: { label: string; value: R
   return (
     <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm" title={hint}>
       <div className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</div>
-      <div className="mt-1 text-2xl font-semibold tabular-nums" style={{ color: accent ?? "#0f172a" }}>
+      <div
+        className="mt-1 text-2xl font-semibold tabular-nums"
+        data-accent={accent ? "" : undefined} // night mode lightens accents (globals.css)
+        style={{ "--accent": accent, color: accent ?? "var(--color-slate-900)" } as React.CSSProperties}
+      >
         {value}
       </div>
     </div>
@@ -120,7 +124,7 @@ export function Chips<T extends string | number>({
               if (next.length) onChange(next);
             }}
             className="rounded-full border px-2.5 py-1 text-xs font-medium transition"
-            style={on ? { background: c, borderColor: c, color: "white" } : { borderColor: "#cbd5e1", color: "#475569" }}
+            style={on ? { background: c, borderColor: c, color: "white" } : { borderColor: "var(--color-slate-300)", color: "var(--color-slate-600)" }}
           >
             {o.label}
           </button>
@@ -235,7 +239,7 @@ export function DayHourGrid({
             <div
               key={`${day}-${h}`}
               className="h-5 rounded-[2px]"
-              style={{ background: c ? ramp(t, to) : "#f8fafc" }}
+              style={{ background: c ? ramp(t, to) : "var(--color-slate-50)" }}
               title={`${dayLabels[String(day)]} ${h}:00 · ${fmt(c?.n ?? 0)} collisions${
                 c?.ksi_pct !== undefined ? ` · ${c.ksi_pct.toFixed(1)}% serious or fatal` : ""
               }`}

@@ -15,9 +15,20 @@ export const metadata: Metadata = {
     "collisions (2015-2025), spatial search, statistics and severity prediction.",
 };
 
+// Runs before the first paint so a night-mode visitor never sees a white flash: stored choice first,
+// otherwise the device setting.
+const THEME_SCRIPT = `try{var t=localStorage.getItem("theme");if(t==="dark"||(!t&&matchMedia("(prefers-color-scheme: dark)").matches))document.documentElement.classList.add("dark")}catch(e){}`;
+
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+    <html
+      lang="en"
+      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      suppressHydrationWarning // the theme script adds "dark" before React hydrates
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className="flex min-h-full flex-col bg-slate-50 text-slate-900">
         <MetaProvider>
           <Nav />

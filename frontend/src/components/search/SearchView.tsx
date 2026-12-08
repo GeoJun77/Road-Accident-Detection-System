@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { SearchPoint } from "@/components/maps/SearchMap";
 import { Caption, Card, Chips, ErrorBox, Field, Metric, PageHeader, Select, Spinner, YearRange } from "@/components/ui";
-import { apiPath, useApi } from "@/lib/api";
+import { apiPath, getJSON, useApi } from "@/lib/api";
 import { fmt, formatDate, SEVERITY_COLOR, SEVERITY_NAME } from "@/lib/format";
 import { label, useMeta } from "@/lib/meta";
 
@@ -150,7 +150,8 @@ export function SearchView() {
 
       <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
         <Card className="h-fit space-y-4">
-          <Field label="Jump to a place">
+          <PlaceSearch onPick={move} />
+          <Field label="Or jump to a city centre">
             <Select
               value=""
               onChange={(k: string) => k && move(...PLACES[k])}
@@ -328,5 +329,60 @@ function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (
         →
       </button>
     </div>
+  );
+}
+
+type GeoHit = { name: string; detail: string; lat: number; lon: number };
+
+/** Postcode or place name -> point, through /api/geocode (postcodes.io). */
+function PlaceSearch({ onPick }: { onPick: (lat: number, lon: number) => void }) {
+  const [q, setQ] = useState("");
+  const [state, setState] = useState<{ hits?: GeoHit[]; error?: string; busy?: boolean }>({});
+
+  async function find(e: React.FormEvent) {
+    e.preventDefault();
+    if (q.trim().length < 2) return;
+    setState({ busy: true });
+    try {
+      const hits = await getJSON<GeoHit[]>(apiPath("/geocode", { q: q.trim() }));
+      if (hits.length === 1) onPick(hits[0].lat, hits[0].lon);
+      setState({ hits });
+    } catch (err) {
+      setState({ error: (err as Error).message });
+    }
+  }
+
+  return (
+    <Field label="Postcode or place" hint="A UK postcode (SW1A 1AA), a postcode district (M1) or a town. Looked up with postcodes.io.">
+      <form onSubmit={find} className="flex gap-2">
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="e.g. SW1A 1AA or Leeds"
+          maxLength={60}
+          className="min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
+        />
+        <button type="submit" disabled={state.busy} className="rounded-md bg-slate-900 px-3 py-1.5 text-sm font-medium text-white disabled:opacity-50">
+          {state.busy ? "…" : "Find"}
+        </button>
+      </form>
+      {state.error && <p className="mt-1 text-xs text-red-700">{state.error}</p>}
+      {state.hits && state.hits.length === 0 && <p className="mt-1 text-xs text-slate-500">Nothing found in Great Britain.</p>}
+      {state.hits && state.hits.length > 1 && (
+        <ul className="mt-1 max-h-48 space-y-0.5 overflow-y-auto">
+          {state.hits.map((h) => (
+            <li key={`${h.name}${h.lat}${h.lon}`}>
+              <button
+                type="button"
+                onClick={() => onPick(h.lat, h.lon)}
+                className="w-full rounded px-1.5 py-1 text-left text-xs hover:bg-slate-100"
+              >
+                <span className="font-medium text-slate-800">{h.name}</span> <span className="text-slate-500">{h.detail}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Field>
   );
 }
