@@ -108,5 +108,5 @@ Result: the model ranks hotspots no better than the simple baseline "past collis
 ## Known data problems
 - **Severity is not comparable across years.** The serious-or-fatal share rises from 15.4% (2015) to 26.2% (2025) while the fatal share stays about 1.2-1.5%: a reporting-system change (CRASH/COPA), not proof that roads got more dangerous. The DfT adjusted-severity columns are not in `features.parquet`.
 - **`accident_ts` is 1-2 hours earlier than `date` + `time`** in every row (timezone bug in the Spark step). Do not use it; `hour`, `month`, `day_of_week`, `is_weekend` and `season` are correct. The database column `collision.accident_ts` has the same error and should be rebuilt.
-- **Categorical columns are numeric STATS19 codes, not text.** `junction_detail` uses codes (0, 13, 16-19) that are not documented here.
+- **Categorical columns are numeric STATS19 codes, not text.** Text labels for all of them are in `pipeline/labels.py` (junction_detail codes 0, 13, 16-19 are from the DfT STATS20 2024 specification, item 1.16a).
 - No traffic-volume data: hotspots rank places by number and severity of collisions, not by risk per vehicle.
