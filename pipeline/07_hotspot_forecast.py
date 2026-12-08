@@ -198,7 +198,8 @@ def main():
     out.to_csv(PROCESSED / "hotspot_forecast.csv", index=False)
     print(f"\nforecast written for {n_all:,} current hotspots, {len(out):,} final hotspots have one -> data/processed/hotspot_forecast.csv")
 
-    summary = {"train_hotspots": len(tr), "test_hotspots": len(te), "ranking_metrics": res.round(3).to_dict(orient="index"),
+    summary = {"train_hotspots": len(tr), "test_hotspots": len(te), "forecast_hotspots": n_all, "matched_hotspots": len(out),
+               "ranking_metrics": res.round(3).to_dict(orient="index"),
                "mae": {"model": round(float(mae_model), 4), "same_as_past": round(float(mae_naive), 4), "always_the_average": round(mae_avg, 4)},
                "mean_rate": {"actual": round(float(te.y.mean()), 3), "predicted": round(float(te.pred.mean()), 3)}, "top_inputs": imp.head(8).round(4).to_dict()}
     (TAB / "hotspot_forecast_results.json").write_text(json.dumps(summary, indent=2))

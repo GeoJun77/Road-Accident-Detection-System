@@ -29,7 +29,8 @@ import sys
 
 from pyspark.sql import functions as F
 
-from config import parquet_path, MIN_YEAR
+from config import parquet_path, MIN_YEAR, DISTRICT
+from district_codes import DISTRICT_SUCCESSOR
 from utils.spark_session import get_spark
 
 # DfT vehicle_type codes (see the STATS19 data guide)
@@ -53,6 +54,12 @@ def main() -> int:
     collisions = spark.read.parquet(str(parquet_path("collision_clean")))
     n_before = collisions.count()
     print(f"  collisions: {n_before:,}")
+
+    # Districts merged or recoded between 2015 and 2025 -> the 2025 district (see district_codes.py),
+    # so that hotspots are not split at the date of a local government reorganisation.
+    collisions = (collisions
+                  .withColumn(f"{DISTRICT}_recorded", F.col(DISTRICT))
+                  .replace(DISTRICT_SUCCESSOR, subset=[DISTRICT]))
 
     # ---------------------------------------------------------------- vehicle
     veh = spark.read.parquet(str(parquet_path("vehicle")))
@@ -152,6 +159,23 @@ def main() -> int:
         problems.append(
             f"only {100 * matched / n_after:.1f}% of collisions matched a "
             f"vehicle row - check the join key")
+
+    old_codes = written.filter(F.col(DISTRICT).isin(list(DISTRICT_SUCCESSOR))).count()
+    if old_codes:
+        problems.append(f"{old_codes:,} collisions still carry a pre-reorganisation district code")
+    # A district that starts or stops during the period means a code change that district_codes.py
+    # does not know about yet (districts with very few collisions can legitimately miss a year).
+    first, last = written.agg(F.min("accident_year"), F.max("accident_year")).first()
+    partial = (written.groupBy(DISTRICT)
+                      .agg(F.min("accident_year").alias("y0"), F.max("accident_year").alias("y1"),
+                           F.count("*").alias("n"))
+                      .filter((F.col("n") >= 100) & ((F.col("y0") > first) | (F.col("y1") < last)))
+                      .collect())
+    if partial:
+        problems.append("districts that do not cover the whole period (add them to district_codes.py): "
+                        + ", ".join(f"{r[DISTRICT]} {r.y0}-{r.y1}" for r in partial))
+    n_districts = written.select(DISTRICT).distinct().count()
+    print(f"  {n_districts} districts after mapping {len(DISTRICT_SUCCESSOR)} old codes")
 
     if problems:
         print("  CHECKS FAILED:")

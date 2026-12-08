@@ -1,0 +1,169 @@
+{
+  "train_years": "2015-2021",
+  "calibration_year": 2022,
+  "test_years": "2023-2025",
+  "method": "Platt scaling on the logit of each score, fitted on the calibration year",
+  "curves": {
+    "ksi": {
+      "a": 0.718255749513979,
+      "b": -1.5114238719317046
+    },
+    "fatal": {
+      "a": 1.1700496746355762,
+      "b": -3.1455440176046925
+    }
+  },
+  "targets": {
+    "ksi": {
+      "name": "Serious or fatal",
+      "actual_rate": 0.24998043665388528,
+      "mean_raw_score": 0.552436370666234,
+      "mean_calibrated": 0.23278158516016073,
+      "brier_raw": 0.27526685394453304,
+      "brier_calibrated": 0.17353708088929207,
+      "brier_constant": 0.18770811240119747,
+      "ece_raw": 0.3024559340123484,
+      "ece_calibrated": 0.017523631595423823,
+      "auc": 0.6752162218144278,
+      "reliability": [
+        {
+          "predicted": 0.07065,
+          "observed": 0.08823,
+          "n": 30670
+        },
+        {
+          "predicted": 0.10847,
+          "observed": 0.12586,
+          "n": 30670
+        },
+        {
+          "predicted": 0.13831,
+          "observed": 0.15709,
+          "n": 30670
+        },
+        {
+          "predicted": 0.16764,
+          "observed": 0.18882,
+          "n": 30670
+        },
+        {
+          "predicted": 0.19427,
+          "observed": 0.21725,
+          "n": 30670
+        },
+        {
+          "predicted": 0.22688,
+          "observed": 0.25637,
+          "n": 30670
+        },
+        {
+          "predicted": 0.26296,
+          "observed": 0.29176,
+          "n": 30669
+        },
+        {
+          "predicted": 0.30362,
+          "observed": 0.31739,
+          "n": 30669
+        },
+        {
+          "predicted": 0.36111,
+          "observed": 0.36477,
+          "n": 30669
+        },
+        {
+          "predicted": 0.49391,
+          "observed": 0.49229,
+          "n": 30669
+        }
+      ]
+    },
+    "fatal": {
+      "name": "Fatal",
+      "actual_rate": 0.014597516759266505,
+      "mean_raw_score": 0.20709987585547512,
+      "mean_calibrated": 0.014515655156285695,
+      "brier_raw": 0.07667784193877944,
+      "brier_calibrated": 0.013747010252939623,
+      "brier_constant": 0.014384697854687545,
+      "ece_raw": 0.1925023590962086,
+      "ece_calibrated": 0.0009765851312595422,
+      "auc": 0.8117356301958436,
+      "reliability": [
+        {
+          "predicted": 0.00033,
+          "observed": 0.00199,
+          "n": 30670
+        },
+        {
+          "predicted": 0.00108,
+          "observed": 0.00163,
+          "n": 30670
+        },
+        {
+          "predicted": 0.00176,
+          "observed": 0.00274,
+          "n": 30670
+        },
+        {
+          "predicted": 0.00278,
+          "observed": 0.00346,
+          "n": 30670
+        },
+        {
+          "predicted": 0.00446,
+          "observed": 0.00479,
+          "n": 30670
+        },
+        {
+          "predicted": 0.00699,
+          "observed": 0.00708,
+          "n": 30670
+        },
+        {
+          "predicted": 0.01086,
+          "observed": 0.01164,
+          "n": 30669
+        },
+        {
+          "predicted": 0.01714,
+          "observed": 0.01738,
+          "n": 30669
+        },
+        {
+          "predicted": 0.02945,
+          "observed": 0.02778,
+          "n": 30669
+        },
+        {
+          "predicted": 0.07029,
+          "observed": 0.06749,
+          "n": 30669
+        }
+      ]
+    }
+  },
+  "per_year": [
+    {
+      "year": 2023,
+      "actual_ksi": 0.23939527655737391,
+      "predicted_ksi": 0.23491571160711683,
+      "actual_fatal": 0.014600080578631314,
+      "predicted_fatal": 0.015146237043845934
+    },
+    {
+      "year": 2024,
+      "actual_ksi": 0.24838744835376064,
+      "predicted_ksi": 0.23258701570338491,
+      "actual_fatal": 0.014882043457152199,
+      "predicted_fatal": 0.014841195018198583
+    },
+    {
+      "year": 2025,
+      "actual_ksi": 0.262433143228628,
+      "predicted_ksi": 0.23078364544181726,
+      "actual_fatal": 0.014312027816356885,
+      "predicted_fatal": 0.013544531360752796
+    }
+  ]
+}
