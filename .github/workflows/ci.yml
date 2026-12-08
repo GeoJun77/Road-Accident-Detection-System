@@ -22,7 +22,7 @@ jobs:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: backend/requirements.txt
-      - run: pip install -r backend/requirements.txt pytest==8.3.4
+      - run: pip install -r backend/requirements.txt pytest==8.3.4 httpx==0.28.1
       - name: Syntax check of the pipeline and the API
         run: python -m compileall -q pipeline backend
       - name: Tests (database tests are skipped without data)
@@ -43,7 +43,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - name: TypeScript
-        run: npx tsc --noEmit
+        # LayoutProps / PageProps are global types that Next generates; a fresh checkout has none yet.
+        run: npx next typegen && npx tsc --noEmit
       - name: ESLint
         run: npx eslint src
       - name: Production build
