@@ -104,9 +104,19 @@ export function SearchView() {
   const rows = data?.results.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE) ?? [];
   const onMap = useMemo(() => data?.results.slice(0, MAX_ON_MAP) ?? [], [data]);
 
+  // the query lives in the URL (?lat=&lon=&radius=) so a search can be shared or bookmarked
+  const syncUrl = (lat: number, lon: number, r: number) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set("lat", String(lat));
+    url.searchParams.set("lon", String(lon));
+    url.searchParams.set("radius", String(r));
+    window.history.replaceState(null, "", url);
+  };
   const move = (lat: number, lon: number) => {
-    setPoint([round5(lat), round5(lon)]);
+    const p: [number, number] = [round5(lat), round5(lon)];
+    setPoint(p);
     setPage(0);
+    syncUrl(p[0], p[1], radius);
   };
   const L = meta?.labels;
 
@@ -165,6 +175,7 @@ export function SearchView() {
               onChange={(e) => {
                 setRadius(Number(e.target.value));
                 setPage(0);
+                syncUrl(point[0], point[1], Number(e.target.value));
               }}
               className="w-full accent-slate-800"
             />

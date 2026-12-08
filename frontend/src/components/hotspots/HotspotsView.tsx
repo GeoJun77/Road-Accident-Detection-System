@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { CompareBars, PerYearChart } from "@/components/charts";
 import {
@@ -46,16 +47,30 @@ export function HotspotsView() {
   const [light, setLight] = useState("all");
   const [colourBy, setColourBy] = useState<"risk" | "forecast">("risk");
   const [showHeat, setShowHeat] = useState(false);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false); // phones only: the filters fold away above the map
+  // ?hotspot=8943 opens that hotspot: the selection lives in the URL so it can be shared
+  const params = useSearchParams();
+  const [selectedId, setSelectedId] = useState<number | null>(() => {
+    const id = Number(params.get("hotspot"));
+    return Number.isInteger(id) && id >= 0 && params.has("hotspot") ? id : null;
+  });
+  const select = (id: number | null) => {
+    setSelectedId(id);
+    const url = new URL(window.location.href);
+    if (id === null) url.searchParams.delete("hotspot");
+    else url.searchParams.set("hotspot", String(id));
+    window.history.replaceState(null, "", url);
+  };
 
   const filter = { y0: years[0], y1: years[1], road_user: roadUser, light };
-  const list = useApi<Hotspot[]>(apiPath("/hotspots", { ...filter, levels }));
+  const detail = useApi<HotspotDetail>(selectedId !== null ? apiPath(`/hotspots/${selectedId}`, filter) : null);
+  // a shared hotspot may not be Critical: its risk level joins the levels shown while it is open
+  const pinned = selectedId !== null ? detail.data?.hotspot.risk_level : undefined;
+  const shownLevels = pinned && !levels.includes(pinned) ? [...levels, pinned] : levels;
+  const list = useApi<Hotspot[]>(apiPath("/hotspots", { ...filter, levels: shownLevels }));
   const heat = useApi<HeatCell[]>(showHeat ? apiPath("/heatmap", filter) : null);
   const hotspots = useMemo(() => list.data ?? [], [list.data]);
-
-  // a hotspot no longer shown after a filter change is deselected
   const selected = hotspots.find((h) => h.cluster_id === selectedId) ?? null;
-  const detail = useApi<HotspotDetail>(selected ? apiPath(`/hotspots/${selected.cluster_id}`, filter) : null);
 
   const coloured = useMemo(() => {
     if (colourBy === "risk") return hotspots.map((h) => ({ ...h, color: RISK_COLOR[h.risk_level] }));
@@ -87,11 +102,24 @@ export function HotspotsView() {
         {meta ? fmt(meta.counts.hotspots) : "…"} hotspots found by HDBSCAN in each local authority district: places of
         about 300 m with at least 20 collisions over 2015-2025, ranked by a severity-weighted score.
       </PageHeader>
+      <QuickLinks />
       <ErrorBox error={metaError ?? list.error} />
+
+      <button
+        type="button"
+        onClick={() => setFiltersOpen((o) => !o)}
+        aria-expanded={filtersOpen}
+        className="mb-3 flex w-full items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium shadow-sm lg:hidden"
+      >
+        <span>
+          Filters · <span className="text-slate-500">{shownLevels.join(", ")} · {years[0]}-{years[1]}</span>
+        </span>
+        <span aria-hidden>{filtersOpen ? "▲" : "▼"}</span>
+      </button>
 
       <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
         {/* ------------------------------------------------------------ filters */}
-        <Card className="h-fit space-y-4">
+        <Card className={`h-fit space-y-4 ${filtersOpen ? "" : "hidden"} lg:block`}>
           <Field label="Years">
             <YearRange value={years} onChange={setYears} />
           </Field>
@@ -101,7 +129,7 @@ export function HotspotsView() {
           >
             <Chips
               options={(meta?.risk_levels ?? ["Critical", "High", "Medium", "Low"]).map((r) => ({ value: r, label: r }))}
-              value={levels}
+              value={shownLevels}
               onChange={setLevels}
               colors={RISK_COLOR}
             />
@@ -145,14 +173,14 @@ export function HotspotsView() {
             <Metric label="Fatal" value={fmt(totals.fatal)} accent="#7f1d1d" />
             <Metric label="Serious" value={fmt(totals.serious)} accent="#e15759" />
           </div>
-          <div className="relative h-[560px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div className="relative h-[420px] overflow-hidden sm:h-[560px] rounded-xl border border-slate-200 bg-white shadow-sm">
             <HotspotMap
               hotspots={coloured}
               selected={selected}
               collisions={detail.data?.collisions ?? []}
               heat={showHeat ? (heat.data ?? null) : null}
-              viewKey={`${levels.join()}|${years.join()}|${roadUser}|${light}`}
-              onSelect={setSelectedId}
+              viewKey={`${shownLevels.join()}|${years.join()}|${roadUser}|${light}`}
+              onSelect={select}
             />
             {(list.loading || (showHeat && heat.loading)) && (
               <div className="absolute right-3 top-3 z-[500] rounded-md bg-white/90 px-2 py-1 shadow">
@@ -165,17 +193,42 @@ export function HotspotsView() {
             {meta?.notes.traffic}
           </Caption>
 
-          {!selected ? (
+          {selectedId === null ? (
             <Card title="Most collisions in the selected period">
               <p className="mb-3 text-sm text-slate-500">Click a hotspot on the map, or a row, to see why it is dangerous.</p>
-              <TopTable rows={top} onSelect={setSelectedId} />
+              <TopTable rows={top} onSelect={select} />
             </Card>
           ) : (
-            <Detail detail={detail.data} loading={detail.loading} error={detail.error} onBack={() => setSelectedId(null)} />
+            <Detail detail={detail.data} loading={detail.loading} error={detail.error} onBack={() => select(null)} />
           )}
         </div>
       </div>
     </>
+  );
+}
+
+const QUICK_LINKS = [
+  { href: "/search", title: "Search a place", text: "Every collision within a radius, ranked by severity" },
+  { href: "/statistics", title: "Statistics", text: "When, where and in what conditions" },
+  { href: "/prediction", title: "Prediction", text: "How severe would a collision be? Which hotspots next?" },
+  { href: "/method", title: "Method & limits", text: "How it was built and validated" },
+];
+
+/** Entry points to the other pages, under the title of the home page. */
+function QuickLinks() {
+  return (
+    <div className="mb-4 grid grid-cols-2 gap-2 lg:grid-cols-4">
+      {QUICK_LINKS.map((l) => (
+        <Link
+          key={l.href}
+          href={l.href}
+          className="rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-sm transition hover:border-slate-400"
+        >
+          <div className="text-sm font-semibold text-slate-900">{l.title} →</div>
+          <div className="hidden text-xs text-slate-500 sm:block">{l.text}</div>
+        </Link>
+      ))}
+    </div>
   );
 }
 
@@ -254,7 +307,16 @@ function Detail({
   onBack: () => void;
 }) {
   const { meta } = useMeta();
-  if (error) return <ErrorBox error={error} />;
+  const [copied, setCopied] = useState(false);
+  if (error)
+    return (
+      <div className="space-y-2">
+        <button type="button" onClick={onBack} className="text-sm text-slate-500 hover:text-slate-900">
+          ← Back to all hotspots
+        </button>
+        <ErrorBox error={error} />
+      </div>
+    );
   if (!detail || loading) return <Spinner label="Loading the hotspot…" />;
   const h = detail.hotspot;
   const p = detail.profile;
@@ -276,12 +338,26 @@ function Detail({
             <span style={{ color: RISK_COLOR[h.risk_level] }}>{h.risk_level}</span> · {h.district_name}
           </h2>
         </div>
-        <Link
-          href={apiSearchLink(h.lat, h.lon)}
-          className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700"
-        >
-          Search all collisions within 500 m →
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() =>
+              navigator.clipboard?.writeText(window.location.href).then(() => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+              })
+            }
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
+          >
+            {copied ? "Link copied ✓" : "Copy link to this hotspot"}
+          </button>
+          <Link
+            href={apiSearchLink(h.lat, h.lon)}
+            className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-700"
+          >
+            Search all collisions within 500 m →
+          </Link>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
