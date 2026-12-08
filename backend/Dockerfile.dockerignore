@@ -1,0 +1,6 @@
+# Used instead of the root .dockerignore when building backend/Dockerfile.
+*
+!backend/
+!reports/*.json
+backend/tests/
+**/__pycache__

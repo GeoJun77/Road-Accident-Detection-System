@@ -1,0 +1,67 @@
+# Production stack: PostGIS + FastAPI + Next.js behind Caddy (automatic HTTPS).
+#   cp deploy/.env.prod.example .env   # then edit it
+#   docker compose -f docker-compose.prod.yml up -d --build
+# Only Caddy is reachable from outside (ports 80/443); the database and the API stay on the
+# internal Docker network.
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-roaduser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-roadsafety}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/dump:/dump:ro           # roadsafety.dump, restored by deploy/restore_db.sh
+    shm_size: 256mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-roaduser} -d ${POSTGRES_DB:-roadsafety}"]
+      interval: 5s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_USER: ${POSTGRES_USER:-roaduser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-roadsafety}
+      ALLOWED_ORIGINS: https://${SITE_ADDRESS}
+    volumes:
+      - ./models:/app/models:ro          # severity_model.joblib, severity_calibration.joblib
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: frontend
+      args:
+        API_URL: http://api:8000
+    restart: unless-stopped
+    depends_on:
+      - api
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

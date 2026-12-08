@@ -1,5 +1,5 @@
-import { ComingSoon } from "@/components/ComingSoon";
+import { MethodView } from "@/components/method/MethodView";
 
 export default function Page() {
-  return <ComingSoon title="Method & limits" what="How the system is built, how it was validated, and what it cannot say." />;
+  return <MethodView />;
 }

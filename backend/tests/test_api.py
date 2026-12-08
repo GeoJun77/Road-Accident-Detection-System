@@ -81,6 +81,8 @@ def test_predict_ranks_risky_scenario_higher():
     a = client.post("/api/predict", json=calm).json()
     b = client.post("/api/predict", json=risky).json()
     assert 0 <= a["ksi_pct"] <= 100 and b["fatal_ratio"] > 3 * a["fatal_ratio"]
+    # calibrated probabilities: real chances, so a calm urban scenario is far below the 25% KSI base rate x 2
+    assert 0 < a["fatal_prob"] < b["fatal_prob"] < 1 and 0 < a["ksi_prob"] < 0.5
     assert client.post("/api/predict", json={"road_type": 4}).status_code == 422
 
 
@@ -91,3 +93,23 @@ def test_area_and_forecast():
     ranks = [h["forecast_rank"] for h in fc["hotspots"]]
     assert len(ranks) == 20 and ranks == sorted(ranks)
     assert [h["rank"] for h in fc["hotspots"]] == list(range(1, 21))      # no gaps on the map's hotspots
+
+
+def test_labels_match_the_official_tables():
+    """Every code the API offers exists in the official STATS20 tables (pipeline/labels.py)."""
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    from backend.app import labels as L
+
+    pipeline = Path(__file__).resolve().parents[2] / "pipeline"
+    sys.path.insert(0, str(pipeline))
+    spec = importlib.util.spec_from_file_location("official_labels", pipeline / "labels.py")
+    off = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(off)
+    pairs = [(L.SEVERITY, off.ACCIDENT_SEVERITY), (L.DAY_OF_WEEK, off.DAY_OF_WEEK), (L.ROAD_TYPE, off.ROAD_TYPE),
+             (L.JUNCTION, off.JUNCTION_DETAIL), (L.LIGHT, off.LIGHT_CONDITIONS), (L.WEATHER, off.WEATHER_CONDITIONS),
+             (L.SURFACE, off.ROAD_SURFACE_CONDITIONS), (L.URBAN_RURAL, off.URBAN_OR_RURAL_AREA)]
+    for ours, official in pairs:
+        assert set(ours) <= set(official), set(ours) - set(official)

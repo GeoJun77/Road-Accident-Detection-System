@@ -13,7 +13,9 @@ DAY_OF_WEEK = {1: "Sun", 2: "Mon", 3: "Tue", 4: "Wed", 5: "Thu", 6: "Fri", 7: "S
 LIGHT = {1: "Daylight", 4: "Dark, lit", 5: "Dark, lights unlit", 6: "Dark, no lighting", 7: "Dark, lighting unknown"}
 WEATHER = {1: "Fine", 2: "Rain", 3: "Snow", 4: "Fine, high wind", 5: "Rain, high wind", 6: "Snow, high wind",
            7: "Fog or mist", 8: "Other"}
-SURFACE = {1: "Dry", 2: "Wet or damp", 3: "Snow", 4: "Frost or ice", 5: "Flood", 6: "Oil or diesel", 7: "Mud"}
+# Short forms of the official STATS20 wording in pipeline/labels.py (tested to stay a subset of it).
+# Codes 6 "oil or diesel" and 7 "mud" belong to the old guide and never occur in 2015-2025.
+SURFACE = {1: "Dry", 2: "Wet or damp", 3: "Snow", 4: "Frost or ice", 5: "Flood"}
 ROAD_TYPE = {1: "Roundabout", 2: "One-way street", 3: "Dual carriageway", 6: "Single carriageway", 7: "Slip road"}
 URBAN_RURAL = {1: "Urban", 2: "Rural"}
 # The 1979-latest file uses a re-coded junction_detail: only 0, 13 and 16-19 occur in 2015-2025.

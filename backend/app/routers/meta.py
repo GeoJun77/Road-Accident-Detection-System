@@ -39,6 +39,8 @@ def pipeline_results():
         "clustering_stability": results("clustering_stability"),
         "severity_model": results("severity_model_results"),
         "hotspot_forecast": results("hotspot_forecast_results"),
+        "ranking_evaluation": results("ranking_evaluation"),
+        "severity_calibration": results("severity_calibration"),
         "model_reference": None if model is None else {
             k: model["reference"][k] for k in ("years", "n", "actual_ksi_rate")},
     }

@@ -37,7 +37,17 @@ type Scenario = {
   bus: boolean;
   pedestrian: boolean;
 };
-type Score = { ksi_pct: number; fatal_pct: number; ksi_ratio: number; fatal_ratio: number };
+type Score = {
+  ksi_pct: number;
+  fatal_pct: number;
+  ksi_ratio: number;
+  fatal_ratio: number;
+  ksi_prob?: number; // calibrated probabilities (pipeline/06b_calibrate.py), absent if not deployed
+  fatal_prob?: number;
+};
+
+/** A probability as a readable percentage: 57%, 7.1%, 0.4%. */
+const pct = (p: number) => `${(100 * p).toFixed(p < 0.1 ? 1 : 0)}%`;
 type Area = {
   lat: number;
   lon: number;
@@ -163,8 +173,8 @@ function SeverityTab() {
     <div className="space-y-4">
       <Caption>
         Describe two collisions and compare them. The gradient-boosting model (trained on 2015-2022, tested on 2023-2025)
-        only uses what is known at the scene. The result is a <b>relative</b> risk: how the scenario ranks among real
-        collisions of the test years.
+        only uses what is known at the scene. The result is the <b>calibrated probability</b> that such a collision is
+        serious or fatal, and how the scenario ranks among real collisions of the test years.
       </Caption>
 
       <Card>
@@ -204,14 +214,26 @@ function SeverityTab() {
         ) : (
           <>
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-              <Metric label="A · serious-or-fatal risk" value={`riskier than ${a.score.ksi_pct.toFixed(0)}%`} accent={SCENARIO_COLOR.A}
-                hint={`Riskier than ${a.score.ksi_pct.toFixed(0)}% of the real collisions of ${ref.years}.`} />
-              <Metric label="B · serious-or-fatal risk" value={`riskier than ${b.score.ksi_pct.toFixed(0)}%`} accent={SCENARIO_COLOR.B}
-                hint={`Riskier than ${b.score.ksi_pct.toFixed(0)}% of the real collisions of ${ref.years}.`} />
-              <Metric label="A · fatal risk" value={`${a.score.fatal_ratio.toFixed(1)}× typical`} accent={SCENARIO_COLOR.A}
-                hint="Fatal score divided by the score of the median real collision." />
-              <Metric label="B · fatal risk" value={`${b.score.fatal_ratio.toFixed(1)}× typical`} accent={SCENARIO_COLOR.B}
-                hint={`${(b.score.fatal_ratio / a.score.fatal_ratio).toFixed(1)}× scenario A`} />
+              {(["A", "B"] as Key[]).map((k) => {
+                const sc = (k === "A" ? a.score : b.score)!;
+                return sc.ksi_prob !== undefined ? (
+                  <Metric key={k} label={`${k} · chance serious or fatal`} value={pct(sc.ksi_prob)} accent={SCENARIO_COLOR[k]}
+                    hint={`Calibrated probability. All of GB in ${ref.years}: ${pct(ref.actual_ksi_rate)}.`} />
+                ) : (
+                  <Metric key={k} label={`${k} · serious-or-fatal risk`} value={`riskier than ${sc.ksi_pct.toFixed(0)}%`}
+                    accent={SCENARIO_COLOR[k]} hint={`Riskier than ${sc.ksi_pct.toFixed(0)}% of the real collisions of ${ref.years}.`} />
+                );
+              })}
+              {(["A", "B"] as Key[]).map((k) => {
+                const sc = (k === "A" ? a.score : b.score)!;
+                return sc.fatal_prob !== undefined ? (
+                  <Metric key={k} label={`${k} · chance fatal`} value={pct(sc.fatal_prob)} accent={SCENARIO_COLOR[k]}
+                    hint={`${sc.fatal_ratio.toFixed(1)}× the typical collision. All of GB: about 1.5%.`} />
+                ) : (
+                  <Metric key={k} label={`${k} · fatal risk`} value={`${sc.fatal_ratio.toFixed(1)}× typical`} accent={SCENARIO_COLOR[k]}
+                    hint="Fatal score divided by the score of the median real collision." />
+                );
+              })}
             </div>
             <div className="mt-4 space-y-3">
               {([["Serious or fatal", "ksi_pct"], ["Fatal", "fatal_pct"]] as const).map(([name, f]) => (
@@ -233,8 +255,14 @@ function SeverityTab() {
               ))}
             </div>
             <Caption>
-              B is {(b.score.fatal_ratio / a.score.fatal_ratio).toFixed(1)}× as likely as A to be fatal, if a collision
-              happens. {(a.loading || b.loading) && "Updating…"}
+              B is{" "}
+              {(b.score.fatal_prob !== undefined && a.score.fatal_prob
+                ? b.score.fatal_prob / a.score.fatal_prob
+                : b.score.fatal_ratio / a.score.fatal_ratio
+              ).toFixed(1)}
+              × as likely as A to be fatal, if a collision happens. Probabilities come from a calibrated copy of the
+              model (trained 2015-2021, calibrated on 2022, checked on 2023-2025); they describe a collision of this
+              kind, not the chance that one happens. {(a.loading || b.loading) && "Updating…"}
             </Caption>
           </>
         )}
@@ -268,7 +296,17 @@ function PlaceNote({ k, p, score, gbKsi, years }: { k: Key; p?: Area; score?: Sc
     "Prediction",
     score ? (
       <>
-        riskier than <b>{score.ksi_pct.toFixed(0)}%</b> of real collisions · fatal risk <b>{score.fatal_ratio.toFixed(1)}×</b> typical
+        {score.ksi_prob !== undefined && score.fatal_prob !== undefined ? (
+          <>
+            <b>{pct(score.ksi_prob)}</b> chance serious or fatal · <b>{pct(score.fatal_prob)}</b> fatal (riskier than{" "}
+            {score.ksi_pct.toFixed(0)}% of real collisions)
+          </>
+        ) : (
+          <>
+            riskier than <b>{score.ksi_pct.toFixed(0)}%</b> of real collisions · fatal risk{" "}
+            <b>{score.fatal_ratio.toFixed(1)}×</b> typical
+          </>
+        )}
       </>
     ) : (
       "…"

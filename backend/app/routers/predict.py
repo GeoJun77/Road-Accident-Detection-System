@@ -3,7 +3,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from ..db import fetch, fetch_one, hotspot_counts
 from ..labels import JUNCTION, ROAD_TYPE, SPEED_LIMITS, district_name
-from ..model import load_model, results, scenario_frame, score
+from ..model import load_calibration, load_model, results, scenario_frame, score
 from ..schemas import Scenario
 
 router = APIRouter(tags=["prediction"])
@@ -26,6 +26,7 @@ def model_info():
         "reference": {k: model["reference"][k] for k in ("years", "n", "actual_ksi_rate")},
         "test_results": sev.get("test_results", {}).get("Gradient boosting", {}),
         "top_features": sev.get("top_features", {}),
+        "calibration": (load_calibration() or {}).get("years"),
     }
 
 

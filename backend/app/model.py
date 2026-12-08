@@ -4,6 +4,8 @@ The model file is not in git under data/ (ignored). It is looked up, first match
   1. SEVERITY_MODEL_PATH environment variable
   2. data/processed/severity_model.joblib   (written by pipeline/06_severity_model.py)
   3. models/severity_model.joblib           (copy shipped with a deployment)
+The calibrated twin (pipeline/06b_calibrate.py) is looked up the same way as severity_calibration.joblib;
+without it the API still works and simply returns no probabilities.
 """
 import json
 import os
@@ -20,9 +22,8 @@ SEASON = {12: "winter", 1: "winter", 2: "winter", 3: "spring", 4: "spring", 5: "
           6: "summer", 7: "summer", 8: "summer", 9: "autumn", 10: "autumn", 11: "autumn"}
 
 
-def model_path():
-    candidates = [os.getenv("SEVERITY_MODEL_PATH"), ROOT / "data" / "processed" / "severity_model.joblib",
-                  ROOT / "models" / "severity_model.joblib"]
+def model_path(name: str = "severity_model", env: str = "SEVERITY_MODEL_PATH"):
+    candidates = [os.getenv(env), ROOT / "data" / "processed" / f"{name}.joblib", ROOT / "models" / f"{name}.joblib"]
     for p in candidates:
         if p and os.path.exists(p):
             return p
@@ -36,6 +37,17 @@ def load_model():
         return None
     model = joblib.load(path)
     return model if "reference" in model else None
+
+
+@lru_cache(maxsize=1)
+def load_calibration():
+    path = model_path("severity_calibration", "SEVERITY_CALIBRATION_PATH")
+    return joblib.load(path) if path else None
+
+
+def _platt(curve: dict, p: float) -> float:
+    p = min(max(p, 1e-6), 1 - 1e-6)
+    return float(1 / (1 + np.exp(-(curve["a"] * np.log(p / (1 - p)) + curve["b"]))))
 
 
 @lru_cache(maxsize=None)
@@ -70,16 +82,23 @@ def scenario_frame(model: dict, s: dict) -> pd.DataFrame:
 
 
 def score(model: dict, X: pd.DataFrame) -> dict:
-    """Model scores turned into percentiles of real collisions from the test years.
+    """Model scores turned into percentiles of real collisions from the test years, plus calibrated
+    probabilities when the calibration file is present.
 
-    The model was trained with class weights, so its raw probabilities are inflated: we report where a
-    scenario ranks among real collisions (percentile) and how it compares with the median collision.
+    The model was trained with class weights, so its raw scores are inflated: the percentiles say where a
+    scenario ranks among real collisions; ksi_prob / fatal_prob are the calibrated chances (06b).
     """
     p = model["pipeline"].predict_proba(X)[0]           # classes 1 fatal, 2 serious, 3 slight
     ref = model["reference"]
     levels = np.array(ref["quantile_levels"])
     ksi, fatal = p[0] + p[1], p[0]
-    return {
+    out = {}
+    cal = load_calibration()
+    if cal is not None:      # probabilities from the calibrated twin (trained 2015-2021, calibrated on 2022)
+        q = cal["pipeline"].predict_proba(X[cal["features"]])[0]
+        out = {"ksi_prob": _platt(cal["curves"]["ksi"], q[0] + q[1]),
+               "fatal_prob": _platt(cal["curves"]["fatal"], q[0])}
+    return out | {
         "ksi_pct": 100 * float(np.interp(ksi, ref["ksi_score_quantiles"], levels)),
         "fatal_pct": 100 * float(np.interp(fatal, ref["fatal_score_quantiles"], levels)),
         "ksi_ratio": float(ksi / np.median(ref["ksi_score_quantiles"][90:111])),

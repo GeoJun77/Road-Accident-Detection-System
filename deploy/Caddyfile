@@ -1,0 +1,5 @@
+# Caddy gets and renews a Let's Encrypt certificate for SITE_ADDRESS on its own.
+{$SITE_ADDRESS} {
+	encode gzip zstd
+	reverse_proxy web:3000
+}
