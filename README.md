@@ -20,10 +20,10 @@ taught by Asst. Prof. Padmaraj Nidagundi.
 
 | Page | What you can do |
 |---|---|
-| **Hotspot map** | 10,915 hotspots coloured by risk level or by 2026-28 forecast, over a heatmap of all collisions; filter by risk level, road user and light; click one for its history, conditions and a shareable link |
+| **Hotspot map** | 10,915 hotspots coloured by risk level, by 2026-28 forecast, or by expected vs actual harm in 2023-2025; filter by risk level, road user and light; click one for its history, conditions, prediction vs reality, and a shareable link |
 | **Search** | Pick a point (click, city, postcode or place name) and retrieve every collision within a radius, ranked by severity then distance |
 | **Statistics** | Trends by year, hour, day, road and weather, with the caveats on severity reporting |
-| **Prediction** | Describe a road scene and get a calibrated chance that a collision there is serious or fatal |
+| **Prediction** | Describe a road scene and get a calibrated chance that a collision there is serious or fatal, checked against real collisions of the same kind in 2023-2025 |
 | **Method & limits** | The pipeline, every evaluation figure, and what each model cannot say |
 
 Night mode and a mobile layout are included.
@@ -173,7 +173,8 @@ Predicts each hotspot's severity-weighted collisions over the next 3 years from 
 | Same as past | — | 1.70 |
 
 The model ranks hotspots **no better** than "most collisions in the past". It is better at
-estimating the level of harm. Conclusion: hotspots are persistent places, and road or vehicle
+estimating the level of harm: 69% of hotspots are forecast close to reality, against 56% for
+"same as the past" (close = within 50%, or within 1 point per year for small hotspots). Conclusion: hotspots are persistent places, and road or vehicle
 details add almost nothing beyond past counts.
 
 ## Design decisions

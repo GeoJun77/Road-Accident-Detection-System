@@ -105,13 +105,22 @@ export function PredictionView() {
 }
 
 // ====================================================================== severity scenarios
-function usePrediction(s: Scenario) {
+/** Real collisions of the test years that look like a scenario, next to the model's calibrated chances. */
+type Check = {
+  predicted: { ksi: number | null; fatal: number | null };
+  actual: { n: number; ksi: number | null; fatal: number | null; n_ksi: number; n_fatal: number };
+  matched_on: string[];
+  dropped: string[];
+  years: string;
+};
+
+function usePrediction<T = Score>(s: Scenario, path = "/api/predict") {
   const body = JSON.stringify(s);
-  const [res, setRes] = useState<{ body: string; score?: Score; error?: string }>({ body: "" });
+  const [res, setRes] = useState<{ body: string; score?: T; error?: string }>({ body: "" });
   useEffect(() => {
     const ctrl = new AbortController();
     const t = setTimeout(() => {
-      postJSON<Score>("/api/predict", JSON.parse(body), ctrl.signal)
+      postJSON<T>(path, JSON.parse(body), ctrl.signal)
         .then((score) => setRes({ body, score }))
         .catch((e: Error) => !ctrl.signal.aborted && setRes((r) => ({ body, score: r.score, error: e.message })));
     }, 200); // wait for the user to stop moving a slider
@@ -119,7 +128,7 @@ function usePrediction(s: Scenario) {
       clearTimeout(t);
       ctrl.abort();
     };
-  }, [body]);
+  }, [body, path]);
   return { score: res.score, error: res.body === body ? res.error : undefined, loading: res.body !== body };
 }
 
@@ -134,6 +143,8 @@ function SeverityTab() {
 
   const a = usePrediction(scen.A);
   const b = usePrediction(scen.B);
+  const checkA = usePrediction<Check>(scen.A, "/api/predict/check");
+  const checkB = usePrediction<Check>(scen.B, "/api/predict/check");
   const set = (k: Key) => (patch: Partial<Scenario>) => setScen((s) => ({ ...s, [k]: { ...s[k], ...patch } }));
 
   async function place(lat: number, lon: number) {
@@ -268,8 +279,77 @@ function SeverityTab() {
         )}
       </Card>
 
+      <RealityCheck checks={{ A: checkA.score, B: checkB.score }} loading={checkA.loading || checkB.loading} error={checkA.error ?? checkB.error} />
+
       {model.data && <ModelExplainer info={model.data} />}
     </div>
+  );
+}
+
+/** The model's answer next to what happened in real collisions of the same kind, years it never saw. */
+const share = (p: number | null) => (p === null ? "–" : `${(100 * p).toFixed(1)}%`);
+
+function RealityCheck({ checks, loading, error }: { checks: Partial<Record<Key, Check>>; loading: boolean; error?: string }) {
+  const years = checks.A?.years ?? checks.B?.years ?? "2023-2025";
+  return (
+    <Card title={`Prediction vs reality: real collisions like these in ${years}`}>
+      <ErrorBox error={error} />
+      {!checks.A || !checks.B ? (
+        <Spinner />
+      ) : (
+        <>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-2 py-2 font-medium" />
+                  <th className="px-2 py-2 font-medium">Similar real collisions</th>
+                  <th className="px-2 py-2 font-medium">Serious or fatal: model</th>
+                  <th className="px-2 py-2 font-medium">Serious or fatal: real</th>
+                  <th className="px-2 py-2 font-medium">Fatal: model</th>
+                  <th className="px-2 py-2 font-medium">Fatal: real</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(["A", "B"] as Key[]).map((k) => {
+                  const c = checks[k]!;
+                  return (
+                    <tr key={k} className="border-b border-slate-100">
+                      <td className="px-2 py-2 font-semibold" style={{ color: SCENARIO_COLOR[k] }}>{k}</td>
+                      <td className="px-2 py-2 tabular-nums">{fmt(c.actual.n)}</td>
+                      <td className="px-2 py-2 tabular-nums">{share(c.predicted.ksi)}</td>
+                      <td className="px-2 py-2 tabular-nums font-semibold">
+                        {share(c.actual.ksi)} <span className="font-normal text-slate-500">({fmt(c.actual.n_ksi)})</span>
+                      </td>
+                      <td className="px-2 py-2 tabular-nums">{share(c.predicted.fatal)}</td>
+                      <td className="px-2 py-2 tabular-nums font-semibold">
+                        {share(c.actual.fatal)} <span className="font-normal text-slate-500">({fmt(c.actual.n_fatal)})</span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          {(["A", "B"] as Key[]).map((k) =>
+            checks[k]!.dropped.length ? (
+              <Caption key={k}>
+                {k}: too few collisions matched every condition, so {checks[k]!.dropped.join(", ")}{" "}
+                {checks[k]!.dropped.length > 1 ? "were" : "was"} left out.
+              </Caption>
+            ) : null,
+          )}
+          <Note>
+            <b>How to read it.</b> &quot;Similar&quot; means real collisions of {years} with the same{" "}
+            {checks.A.matched_on.join(", ")}. Those years were never used to train the model, so this is a fair check.
+            The model also uses details these collisions do not all share (hour, weather, number of vehicles, driver
+            age…), so a gap of a few points is expected; the real share tells you what usually happens on that kind of
+            road, the model what it expects for your exact scene. With few collisions (a few hundred) the real share is
+            itself uncertain by several points. {loading && "Updating…"}
+          </Note>
+        </>
+      )}
+    </Card>
   );
 }
 

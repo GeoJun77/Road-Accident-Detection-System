@@ -1,7 +1,19 @@
 "use client";
 
 import Link from "next/link";
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Scatter,
+  ScatterChart,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
 import { Card, Caption, ErrorBox, Metric, Note, PageHeader, Spinner } from "@/components/ui";
 import { useApi } from "@/lib/api";
 
@@ -42,10 +54,19 @@ type Results = {
   hotspot_forecast: {
     ranking_metrics?: Record<string, Measures>;
     mae?: Record<string, number>;
+    backtest?: Backtest;
   };
   ranking_evaluation: Partial<Ranking>;
   severity_calibration: Partial<Calibration>;
   model_reference: { years: string; n: number; actual_ksi_rate: number } | null;
+};
+
+type Backtest = {
+  years: { history: string; outcome: string };
+  bins: { predicted: number; actual: number; past: number; n: number }[];
+  points: { predicted: number; actual: number; past: number }[];
+  share_close: { model: number; same_as_past: number };
+  close_rule: string;
 };
 
 const p0 = (x: number) => `${(100 * x).toFixed(0)}%`;
@@ -304,7 +325,71 @@ function ForecastCard({ f }: { f: Results["hotspot_forecast"] }) {
         predicts the level of harm better (mean error {f.mae?.model.toFixed(2)} vs {f.mae?.same_as_past.toFixed(2)} for &quot;same as
         before&quot;). Hotspots are persistent places: road and vehicle details add little beyond the past count.
       </Note>
+      {f.backtest && <ForecastBacktest b={f.backtest} />}
     </Card>
+  );
+}
+
+/** Forecast against what happened, hotspot by hotspot, on years the model never saw. */
+function ForecastBacktest({ b }: { b: Backtest }) {
+  const axis = { fontSize: 11, fill: "#64748b" };
+  // axes stop at the 97th percentile: a handful of very large hotspots would squash the rest into a corner
+  const values = b.points.flatMap((p) => [p.predicted, p.actual]).sort((x, y) => x - y);
+  const cap = Math.max(1, Math.ceil(values[Math.floor(0.97 * (values.length - 1))] ?? 1));
+  const outside = b.points.filter((p) => p.predicted > cap || p.actual > cap).length;
+  const bins = b.bins.map((x, i) => ({ ...x, bin: i + 1 }));
+  return (
+    <div className="mt-4 space-y-3">
+      <h3 className="text-sm font-semibold text-slate-800">
+        Predicted vs actual, hotspot by hotspot (history {b.years.history} → outcome {b.years.outcome})
+      </h3>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Metric label="Close to reality: model" value={p0(b.share_close.model)} hint={b.close_rule} />
+        <Metric label="Close to reality: 'same as the past'" value={p0(b.share_close.same_as_past)} hint={b.close_rule} />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div>
+          <div className="mb-1 text-xs font-medium text-slate-600">
+            Each dot is a hotspot ({b.points.length} drawn at random): harm per year predicted vs actual
+          </div>
+          <ResponsiveContainer width="100%" height={260}>
+            <ScatterChart margin={{ top: 5, right: 10, left: -10, bottom: 10 }}>
+              <CartesianGrid stroke="#e2e8f0" />
+              <XAxis dataKey="predicted" type="number" name="predicted" tick={axis} domain={[0, cap]} allowDataOverflow
+                label={{ value: "predicted", position: "insideBottom", offset: -5, fontSize: 11, fill: "#64748b" }} />
+              <YAxis dataKey="actual" type="number" name="actual" tick={axis} domain={[0, cap]} allowDataOverflow
+                label={{ value: "actual", angle: -90, position: "insideLeft", offset: 20, fontSize: 11, fill: "#64748b" }} />
+              <Tooltip formatter={(v) => Number(v).toFixed(1)} />
+              <ReferenceLine segment={[{ x: 0, y: 0 }, { x: cap, y: cap }]} stroke="#94a3b8" strokeDasharray="4 4" />
+              <Scatter data={b.points} fill="#e15759" fillOpacity={0.35} />
+            </ScatterChart>
+          </ResponsiveContainer>
+        </div>
+        <div>
+          <div className="mb-1 text-xs font-medium text-slate-600">
+            Hotspots in 10 groups, from lowest to highest forecast: average harm per year
+          </div>
+          <ResponsiveContainer width="100%" height={260}>
+            <LineChart data={bins} margin={{ top: 5, right: 10, left: -15, bottom: 10 }}>
+              <CartesianGrid stroke="#e2e8f0" />
+              <XAxis dataKey="bin" tick={axis} />
+              <YAxis tick={axis} />
+              <Tooltip formatter={(v) => Number(v).toFixed(2)} labelFormatter={(v) => `group ${v}`} />
+              <Legend wrapperStyle={{ fontSize: 12 }} />
+              <Line dataKey="actual" name="actual" stroke="#2ca02c" strokeWidth={2.5} />
+              <Line dataKey="predicted" name="model forecast" stroke="#e15759" />
+              <Line dataKey="past" name="same as the past" stroke="#4c78a8" strokeDasharray="4 4" />
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      </div>
+      <Caption>
+        Left: dots on the dashed line were predicted exactly; the cloud around it is the year-to-year noise of small
+        places{outside ? ` (${outside} larger hotspots are beyond the axes)` : ""}. Right: the model slightly underestimates every group, while &quot;same as the past&quot; overestimates
+        them (collisions fell nationally after 2022); the model is closer in most groups. Both lines rise in the same
+        order as the actual one, which is why the model ranks hotspots no better than the past count.
+      </Caption>
+    </div>
   );
 }
 

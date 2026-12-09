@@ -10,6 +10,27 @@ from ..labels import district_name
 router = APIRouter(tags=["hotspots"])
 RiskLevel = Literal["Critical", "High", "Medium", "Low"]
 
+# Same weights as pipeline/config.py SEVERITY_WEIGHT (fatal 10, serious 3, slight 1).
+HARM = "CASE accident_severity WHEN 1 THEN 10 WHEN 2 THEN 3 ELSE 1 END"
+# Expected vs actual: the 2015-2022 harm per year is what one would expect for 2023-2025 if the place
+# stayed the same; the 2021-2025 rate is the recent level the 2026-2028 forecast starts from.
+# Computed on all collisions, whatever the filters: these are properties of the place.
+BACKTEST_SQL = f"""
+    SELECT cluster_id,
+           coalesce(sum({HARM}) FILTER (WHERE accident_year BETWEEN 2015 AND 2022), 0) / 8.0 AS expected_2023_25,
+           coalesce(sum({HARM}) FILTER (WHERE accident_year BETWEEN 2023 AND 2025), 0) / 3.0 AS actual_2023_25,
+           coalesce(sum({HARM}) FILTER (WHERE accident_year BETWEEN 2021 AND 2025), 0) / 5.0 AS recent_2021_25
+    FROM collision WHERE cluster_id >= 0"""
+
+
+def backtest(cluster_id: int | None = None) -> dict[int, dict]:
+    """Harm per year (fatal 10, serious 3, slight 1) of each hotspot: 2015-2022, 2023-2025 and 2021-2025."""
+    if cluster_id is None:
+        rows = fetch(BACKTEST_SQL + " GROUP BY 1")
+    else:
+        rows = fetch(BACKTEST_SQL + " AND cluster_id = :id GROUP BY 1", {"id": cluster_id})
+    return {r["cluster_id"]: {k: round(float(v), 2) for k, v in r.items() if k != "cluster_id"} for r in rows}
+
 PROFILE_SQL = """
     SELECT avg((light_conditions IN (4,5,6,7))::int)::float AS dark,
            avg((road_surface_conditions = 2)::int)::float AS wet,
@@ -32,7 +53,8 @@ def hotspots(levels: list[RiskLevel] = Query(["Critical"]), f: CollisionFilter =
         FROM hotspot h JOIN collision c USING (cluster_id)
         WHERE h.risk_level = ANY(:levels) AND {f.sql}
         GROUP BY h.cluster_id""", {**f.params, "levels": list(levels)})
-    return [{**r, "district_name": district_name(r["district"])} for r in rows]
+    bt = backtest()
+    return [{**r, **bt.get(r["cluster_id"], {}), "district_name": district_name(r["district"])} for r in rows]
 
 
 @router.get("/hotspots/{cluster_id}")
@@ -56,6 +78,7 @@ def hotspot_detail(cluster_id: int, f: CollisionFilter = Depends(collision_filte
                       "WHERE cluster_id = :id", p)["speed"]
     return {
         "hotspot": {**h, "district_name": district_name(h["district"])},
+        "backtest": backtest(cluster_id).get(cluster_id),
         "per_year": [per_year.get(y, {"year": y, "fatal": 0, "serious": 0, "slight": 0})
                      for y in range(2015, 2026)],
         "when": fetch("""SELECT day_of_week, hour, count(*) AS n FROM collision

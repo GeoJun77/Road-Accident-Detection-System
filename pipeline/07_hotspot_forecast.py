@@ -124,6 +124,20 @@ def rank_metrics(score, y, k_list=(100, 500)):
     return r
 
 
+def backtest(te, n_bins=10, n_points=600):
+    """Predicted vs actual on the test fold, for the Method page: binned means and a random sample of hotspots."""
+    te = te[["pred", "y", "w_rate"]].astype("float64")      # float32 columns would print as 1.8700000047
+    q = pd.qcut(te.pred.rank(method="first"), n_bins, labels=False)
+    bins = te.groupby(q).agg(predicted=("pred", "mean"), actual=("y", "mean"), past=("w_rate", "mean"), n=("y", "size"))
+    sample = te.sample(min(n_points, len(te)), random_state=0)
+    within = lambda s: float((abs(s - te.y) <= np.maximum(1.0, 0.5 * te.y)).mean())
+    return {"years": {"history": f"{TEST_FOLD[0]}-{TEST_FOLD[1]}", "outcome": f"{TEST_FOLD[2]}-{TEST_FOLD[3]}"},
+            "bins": bins.round(3).to_dict(orient="records"),
+            "points": sample.round(2).rename(columns={"pred": "predicted", "y": "actual", "w_rate": "past"}).to_dict(orient="records"),
+            "share_close": {"model": round(within(te.pred), 3), "same_as_past": round(within(te.w_rate), 3)},
+            "close_rule": "within 50% of the actual value, or within 1 point per year for small hotspots"}
+
+
 def main():
     t0 = time.time()
     (ROOT / "reports" / "figures").mkdir(parents=True, exist_ok=True)
@@ -201,7 +215,8 @@ def main():
     summary = {"train_hotspots": len(tr), "test_hotspots": len(te), "forecast_hotspots": n_all, "matched_hotspots": len(out),
                "ranking_metrics": res.round(3).to_dict(orient="index"),
                "mae": {"model": round(float(mae_model), 4), "same_as_past": round(float(mae_naive), 4), "always_the_average": round(mae_avg, 4)},
-               "mean_rate": {"actual": round(float(te.y.mean()), 3), "predicted": round(float(te.pred.mean()), 3)}, "top_inputs": imp.head(8).round(4).to_dict()}
+               "mean_rate": {"actual": round(float(te.y.mean()), 3), "predicted": round(float(te.pred.mean()), 3)}, "top_inputs": imp.head(8).round(4).to_dict(),
+               "backtest": backtest(te)}
     (TAB / "hotspot_forecast_results.json").write_text(json.dumps(summary, indent=2))
     print(f"done in {time.time() - t0:.0f}s -> reports/figures/hotspot_forecast.png, reports/hotspot_forecast_results.json")
 

@@ -170,13 +170,20 @@ code the API offers exists in the official tables (old surface codes 6 "oil" and
 - **Storage:** Parquet for intermediates, PostgreSQL 16 + PostGIS 3.4 for serving
   (`sql/01_schema.sql`, `02_indexes.sql`, `03_search.sql` with `collisions_near`)
 - **API:** FastAPI (`backend/`), routes under `/api`: meta, results, hotspots,
-  heatmap, search, geocode (postcodes.io proxy), stats, model, predict, area, forecast.
+  heatmap, search, geocode (postcodes.io proxy), stats, model, predict, predict/check, area, forecast.
   Tests: `python -m pytest backend/tests -q` (database tests skip without data).
 - **Front end:** Next.js 16 + React 19 + Tailwind v4 (`frontend/`), Leaflet used
   imperatively through `useLeaflet` (react-leaflet crashed under Next's Activity),
   Recharts. Pages: map, search, statistics, prediction, method. Shareable URLs
   (`/?hotspot=8943`, `/search?lat=&lon=&radius=`), night mode (palette swap in
   `globals.css`), mobile layout. The Streamlit dashboard was removed (in git history).
+- **Prediction vs reality** (added 2026-12-09): hotspot detail shows expected 2023-25 (its 2015-22
+  harm/year) vs actual, and recent 2021-25 vs forecast 2026-28; map colour mode "Expected vs actual
+  2023-25" (as expected = within max(1, 25%)); Prediction page compares the calibrated chances with
+  real 2023-25 collisions of the same kind (`/api/predict/check`, conditions dropped until n >= 300);
+  Method page shows the forecast backtest (`backtest` block written by `07_hotspot_forecast.py`).
+  The per-hotspot check is slightly favourable (hotspots were found on all years); the strict test
+  is `08_ranking_eval.py`.
 - **Retrieval component:** PostGIS "collisions within R m of a point, ranked by
   severity then distance" on the Search page, plus the hotspot ranking evaluated
   with IR measures. Do not drop it: it ties the project to the course title.

@@ -8,26 +8,38 @@ import { CompareBars, PerYearChart } from "@/components/charts";
 import {
   Caption,
   Card,
+  Note,
   Chips,
   DayHourGrid,
   ErrorBox,
   Field,
   Metric,
   PageHeader,
-  Segmented,
   Select,
   Spinner,
   Toggle,
   YearRange,
 } from "@/components/ui";
 import { apiPath, type HeatCell, type Hotspot, type HotspotDetail, type RiskLevel, useApi } from "@/lib/api";
-import { FORECAST_RAMP, fmt, NO_DATA_COLOR, RISK_COLOR } from "@/lib/format";
+import {
+  change,
+  FORECAST_RAMP,
+  fmt,
+  NO_DATA_COLOR,
+  RISK_COLOR,
+  surprise,
+  SURPRISE_COLOR,
+  SURPRISE_NAME,
+  type Surprise,
+} from "@/lib/format";
 import { useMeta } from "@/lib/meta";
 
 const HotspotMap = dynamic(() => import("@/components/maps/HotspotMap"), {
   ssr: false,
   loading: () => <div className="grid h-full place-items-center text-sm text-slate-500">Loading the map…</div>,
 });
+
+type ColourBy = "risk" | "forecast" | "backtest";
 
 const PROFILE_NAMES = {
   dark: "In darkness",
@@ -45,7 +57,7 @@ export function HotspotsView() {
   const [levels, setLevels] = useState<RiskLevel[]>(["Critical"]);
   const [roadUser, setRoadUser] = useState("all");
   const [light, setLight] = useState("all");
-  const [colourBy, setColourBy] = useState<"risk" | "forecast">("risk");
+  const [colourBy, setColourBy] = useState<ColourBy>("risk");
   const [showHeat, setShowHeat] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false); // phones only: the filters fold away above the map
   // ?hotspot=8943 opens that hotspot: the selection lives in the URL so it can be shared
@@ -74,6 +86,14 @@ export function HotspotsView() {
 
   const coloured = useMemo(() => {
     if (colourBy === "risk") return hotspots.map((h) => ({ ...h, color: RISK_COLOR[h.risk_level] }));
+    if (colourBy === "backtest")
+      return hotspots.map((h) => ({
+        ...h,
+        color:
+          h.expected_2023_25 === undefined || h.actual_2023_25 === undefined
+            ? NO_DATA_COLOR
+            : SURPRISE_COLOR[surprise(h.expected_2023_25, h.actual_2023_25)],
+      }));
     // forecast: quarters of the forecast rank among the hotspots shown (darkest = highest forecast)
     const ranked = hotspots.filter((h) => h.forecast_rank !== null).sort((a, b) => a.forecast_rank! - b.forecast_rank!);
     const quarter = new Map(ranked.map((h, i) => [h.cluster_id, Math.min(3, Math.floor((4 * i) / ranked.length))]));
@@ -82,6 +102,13 @@ export function HotspotsView() {
       color: quarter.has(h.cluster_id) ? FORECAST_RAMP[quarter.get(h.cluster_id)!] : NO_DATA_COLOR,
     }));
   }, [hotspots, colourBy]);
+
+  const surprises = useMemo(() => {
+    const n: Record<Surprise, number> = { higher: 0, as_expected: 0, lower: 0 };
+    for (const h of hotspots)
+      if (h.expected_2023_25 !== undefined && h.actual_2023_25 !== undefined) n[surprise(h.expected_2023_25, h.actual_2023_25)]++;
+    return n;
+  }, [hotspots]);
 
   const totals = useMemo(
     () =>
@@ -152,17 +179,18 @@ export function HotspotsView() {
             label="Colour hotspots by"
             hint={`The forecast exists for ${meta ? fmt(meta.counts.with_forecast) : "…"} hotspots still active in 2021-2025.`}
           >
-            <Segmented
+            <Select
               value={colourBy}
-              onChange={setColourBy}
+              onChange={(v) => setColourBy(v as ColourBy)}
               options={[
                 { value: "risk", label: "Risk level" },
                 { value: "forecast", label: "Forecast 2026-28" },
+                { value: "backtest", label: "Expected vs actual 2023-25" },
               ]}
             />
           </Field>
           <Toggle checked={showHeat} onChange={setShowHeat} label="All collisions as a heatmap" />
-          <Legend colourBy={colourBy} />
+          <Legend colourBy={colourBy} surprises={surprises} />
         </Card>
 
         {/* ------------------------------------------------------------ numbers + map */}
@@ -192,6 +220,16 @@ export function HotspotsView() {
             Marker size = collisions in {years[0]}-{years[1]}. Click a hotspot to zoom in and see its details.{" "}
             {meta?.notes.traffic}
           </Caption>
+          {colourBy === "backtest" && (
+            <Note>
+              <b>Expected vs actual 2023-2025.</b> For each hotspot, its harm per year in 2015-2022 is what one would
+              expect in 2023-2025 if nothing changed; the colour says what really happened (harm = fatal 10, serious 3,
+              slight 1). Of the {fmt(hotspots.length)} hotspots shown, {fmt(surprises.as_expected)} behaved as expected,{" "}
+              {fmt(surprises.higher)} got worse and {fmt(surprises.lower)} got better. The hotspots were found using all
+              years, so this check is slightly favourable; the strict test, with hotspots found on 2015-2022 only, is on
+              the Method page.
+            </Note>
+          )}
 
           {selectedId === null ? (
             <Card title="Most collisions in the selected period">
@@ -232,17 +270,19 @@ function QuickLinks() {
   );
 }
 
-function Legend({ colourBy }: { colourBy: "risk" | "forecast" }) {
+function Legend({ colourBy, surprises }: { colourBy: ColourBy; surprises: Record<Surprise, number> }) {
   const items =
     colourBy === "risk"
       ? Object.entries(RISK_COLOR).map(([k, c]) => [k, c])
-      : [
+      : colourBy === "backtest"
+        ? (Object.keys(SURPRISE_NAME) as Surprise[]).map((k) => [`${SURPRISE_NAME[k]} · ${fmt(surprises[k])}`, SURPRISE_COLOR[k]])
+        : [
           ["Highest forecast quarter", FORECAST_RAMP[0]],
           ["2nd quarter", FORECAST_RAMP[1]],
           ["3rd quarter", FORECAST_RAMP[2]],
           ["Lowest quarter", FORECAST_RAMP[3]],
           ["No forecast", NO_DATA_COLOR],
-        ];
+          ];
   return (
     <div className="space-y-1 border-t border-slate-100 pt-3">
       {items.map(([name, c]) => (
@@ -371,6 +411,8 @@ function Detail({
         />
       </div>
 
+      {detail.backtest && <ExpectedVsActual b={detail.backtest} forecast={h.forecast_score_per_year} />}
+
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Collisions per year">
           <PerYearChart data={detail.per_year} />
@@ -388,6 +430,47 @@ function Detail({
         <CompareBars data={profile} aName="This hotspot" bName="All of GB" />
       </Card>
     </div>
+  );
+}
+
+/** What the past said about this hotspot, against what happened, and the forecast against the recent level. */
+function ExpectedVsActual({ b, forecast }: { b: NonNullable<HotspotDetail["backtest"]>; forecast: number | null }) {
+  const verdict = surprise(b.expected_2023_25, b.actual_2023_25);
+  return (
+    <Card title="Prediction vs reality (harm per year: fatal 10, serious 3, slight 1)">
+      <div className="grid gap-4 md:grid-cols-2">
+        <div>
+          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">Checked against the data</p>
+          <div className="grid grid-cols-3 gap-2">
+            <Metric label="Expected 2023-25" value={fmt(b.expected_2023_25, 1)} hint="Its 2015-2022 rate: what the past predicted." />
+            <Metric label="Actual 2023-25" value={fmt(b.actual_2023_25, 1)} />
+            <Metric label="Difference" value={change(b.expected_2023_25, b.actual_2023_25)} accent={SURPRISE_COLOR[verdict]} />
+          </div>
+          <p
+            className="mt-2 text-sm font-medium"
+            data-accent
+            style={{ color: SURPRISE_COLOR[verdict], ["--accent" as string]: SURPRISE_COLOR[verdict] }}
+          >
+            {SURPRISE_NAME[verdict]}
+          </p>
+        </div>
+        <div>
+          <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">Forecast (not checkable yet)</p>
+          <div className="grid grid-cols-3 gap-2">
+            <Metric label="Recent 2021-25" value={fmt(b.recent_2021_25, 1)} />
+            <Metric label="Forecast 2026-28" value={forecast === null ? "none" : fmt(forecast, 1)} hint="Gradient-boosting forecast from its 2021-2025 history." />
+            <Metric label="Change" value={forecast === null ? "–" : change(b.recent_2021_25, forecast)} />
+          </div>
+          <p className="mt-2 text-sm text-slate-500">
+            {forecast === null ? "No forecast: the place was not active as a hotspot in 2021-2025." : "2026-2028 has not happened yet."}
+          </p>
+        </div>
+      </div>
+      <Caption>
+        The left side is a check on real data; the right side is a forecast. Small hotspots vary a lot from year to year,
+        so a single place can miss by a wide margin even when the ranking works well overall.
+      </Caption>
+    </Card>
   );
 }
 
