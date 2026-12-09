@@ -44,3 +44,20 @@ export function ramp(t: number, to = [127, 39, 4], from = [255, 245, 235]): stri
   const c = from.map((f, i) => Math.round(f + (to[i] - f) * Math.max(0, Math.min(1, t))));
   return `rgb(${c[0]}, ${c[1]}, ${c[2]})`;
 }
+
+/** Expected vs actual harm: within max(1 point, 25%) of the expectation counts as "as expected". */
+export type Surprise = "higher" | "as_expected" | "lower";
+export const SURPRISE_COLOR: Record<Surprise, string> = { higher: "#d62728", as_expected: "#6b8fb5", lower: "#2ca02c" };
+export const SURPRISE_NAME: Record<Surprise, string> = {
+  higher: "Worse than expected",
+  as_expected: "As expected (±25%)",
+  lower: "Better than expected",
+};
+export function surprise(expected: number, actual: number): Surprise {
+  const diff = actual - expected;
+  if (Math.abs(diff) <= Math.max(1, 0.25 * expected)) return "as_expected";
+  return diff > 0 ? "higher" : "lower";
+}
+/** Signed change in percent, e.g. "+49%"; "new" when there was nothing before. */
+export const change = (before: number, after: number) =>
+  before > 0 ? `${after >= before ? "+" : "−"}${Math.abs(Math.round((100 * (after - before)) / before))}%` : after > 0 ? "new" : "0%";

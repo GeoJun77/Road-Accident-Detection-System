@@ -37,6 +37,54 @@ def predict(s: Scenario):
     return score(model, scenario_frame(model, s.model_dump()))
 
 
+# Conditions used to find real collisions like a scenario, most important first. When too few collisions
+# match, the last ones are dropped until at least CHECK_MIN_N remain.
+CHECK_MIN_N = 300
+CHECK_YEARS = (2023, 2025)   # the test years: neither model saw them
+
+
+def _check_conditions(s: Scenario) -> list[tuple[str, str, dict]]:
+    users = {"pedestrian_involved": s.pedestrian, "has_motorcycle": s.motorcycle, "has_bicycle": s.bicycle}
+    dark = s.light_conditions in (4, 5, 6, 7)
+    return [
+        ("speed limit", "speed_limit = :speed", {"speed": s.speed_limit}),
+        ("road users", " AND ".join(f"{c} = {int(v)}" for c, v in users.items()), {}),
+        ("urban or rural", "urban_or_rural_area = :ur", {"ur": s.urban_or_rural_area}),
+        ("light", "light_conditions IN (4, 5, 6, 7)" if dark else "light_conditions = 1", {}),
+        ("road type", "road_type = :rt", {"rt": s.road_type}),
+        ("junction", "junction_detail <> 0" if s.junction_detail else "junction_detail = 0", {}),
+    ]
+
+
+@router.post("/predict/check")
+def predict_check(s: Scenario):
+    """The scenario's calibrated chances next to what really happened in similar collisions of 2023-2025."""
+    model = _model()
+    pred = score(model, scenario_frame(model, s.model_dump()))
+    conds = _check_conditions(s)
+    if s.junction_detail is None:
+        conds = conds[:-1]
+    for k in range(len(conds), 0, -1):
+        used = conds[:k]
+        where = " AND ".join(c[1] for c in used)
+        params = {"y0": CHECK_YEARS[0], "y1": CHECK_YEARS[1]} | {p: v for c in used for p, v in c[2].items()}
+        r = fetch_one(f"""
+            SELECT count(*) AS n, count(*) FILTER (WHERE accident_severity = 1) AS fatal,
+                   count(*) FILTER (WHERE accident_severity <= 2) AS ksi
+            FROM collision WHERE accident_year BETWEEN :y0 AND :y1 AND {where}""", params)
+        if r["n"] >= CHECK_MIN_N or k == 1:
+            break
+    n = r["n"]
+    return {
+        "predicted": {"ksi": pred.get("ksi_prob"), "fatal": pred.get("fatal_prob")},
+        "actual": {"n": n, "ksi": r["ksi"] / n if n else None, "fatal": r["fatal"] / n if n else None,
+                   "n_ksi": r["ksi"], "n_fatal": r["fatal"]},
+        "matched_on": [c[0] for c in used],
+        "dropped": [c[0] for c in conds[len(used):]],
+        "years": f"{CHECK_YEARS[0]}-{CHECK_YEARS[1]}",
+    }
+
+
 @router.get("/area")
 def area(lat: float = Query(..., ge=49.0, le=61.0), lon: float = Query(..., ge=-8.7, le=2.0),
          radius: int = Query(300, ge=50, le=1000)):

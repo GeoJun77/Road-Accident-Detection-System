@@ -36,7 +36,10 @@ export type Hotspot = {
   n_period: number;
   fatal: number;
   serious: number;
-};
+} & Partial<Backtest>;
+
+/** Harm per year (fatal 10, serious 3, slight 1): 2015-2022 rate, what happened in 2023-2025, 2021-2025 rate. */
+export type Backtest = { expected_2023_25: number; actual_2023_25: number; recent_2021_25: number };
 
 export type Profile = Record<
   "dark" | "wet" | "pedestrian" | "bicycle" | "motorcycle" | "hgv" | "junction",
@@ -52,7 +55,8 @@ export type CollisionPoint = {
 };
 
 export type HotspotDetail = {
-  hotspot: Omit<Hotspot, "n_period" | "fatal" | "serious"> & {
+  backtest: Backtest | null;
+  hotspot: Omit<Hotspot, "n_period" | "fatal" | "serious" | keyof Backtest> & {
     n_fatal: number;
     n_serious: number;
     weighted_score: number;

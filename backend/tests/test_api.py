@@ -144,3 +144,28 @@ def test_geocode_rejects_bad_input():
     """Validation happens before any call to postcodes.io."""
     assert client.get("/api/geocode", params={"q": "a;drop table"}).status_code == 422
     assert client.get("/api/geocode", params={"q": "x"}).status_code == 422
+
+
+@needs_db
+def test_expected_vs_actual_for_hotspots():
+    rows = client.get("/api/hotspots").json()
+    assert rows and all({"expected_2023_25", "actual_2023_25", "recent_2021_25"} <= r.keys() for r in rows)
+    one = rows[0]
+    d = client.get(f"/api/hotspots/{one['cluster_id']}").json()
+    assert d["backtest"]["actual_2023_25"] == one["actual_2023_25"]
+    # the 2023-2025 harm per year is the weighted per-year counts of the detail, divided by 3
+    w = {"fatal": 10, "serious": 3, "slight": 1}
+    harm = sum(w[k] * y[k] for y in d["per_year"] if y["year"] >= 2023 for k in w) / 3
+    assert abs(harm - d["backtest"]["actual_2023_25"]) < 0.01
+
+
+@needs_db
+def test_predict_check_against_real_collisions():
+    risky = {"speed_limit": 60, "urban_or_rural_area": 2, "light_conditions": 6, "motorcycle": True}
+    a = client.post("/api/predict/check", json={}).json()
+    b = client.post("/api/predict/check", json=risky).json()
+    for r in (a, b):
+        assert r["actual"]["n"] >= 300 and r["years"] == "2023-2025"
+        assert 0 <= r["actual"]["ksi"] <= 1 and 0 < r["predicted"]["ksi"] < 1
+    assert b["actual"]["ksi"] > a["actual"]["ksi"] and b["predicted"]["ksi"] > a["predicted"]["ksi"]
+    assert client.post("/api/predict/check", json={"speed_limit": 55}).status_code == 422
