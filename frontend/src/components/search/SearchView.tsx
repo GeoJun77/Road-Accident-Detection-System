@@ -119,6 +119,8 @@ export function SearchView() {
     syncUrl(p[0], p[1], radius);
   };
   const L = meta?.labels;
+  // the city list shows the city whose centre is the current point, and "Choose…" once the point moves away
+  const city = Object.keys(PLACES).find((k) => PLACES[k][0] === point[0] && PLACES[k][1] === point[1]) ?? "";
 
   function downloadCsv() {
     if (!data) return;
@@ -150,10 +152,10 @@ export function SearchView() {
 
       <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
         <Card className="h-fit space-y-4">
-          <PlaceSearch onPick={move} />
+          <PlaceSearch point={point} onPick={move} />
           <Field label="Or jump to a city centre">
             <Select
-              value=""
+              value={city}
               onChange={(k: string) => k && move(...PLACES[k])}
               options={[{ value: "", label: "Choose…" }, ...Object.keys(PLACES).map((k) => ({ value: k, label: k }))]}
             />
@@ -335,9 +337,25 @@ function Pager({ page, pages, onPage }: { page: number; pages: number; onPage: (
 type GeoHit = { name: string; detail: string; lat: number; lon: number };
 
 /** Postcode or place name -> point, through /api/geocode (postcodes.io). */
-function PlaceSearch({ onPick }: { onPick: (lat: number, lon: number) => void }) {
+function PlaceSearch({ point, onPick }: { point: [number, number]; onPick: (lat: number, lon: number) => void }) {
   const [q, setQ] = useState("");
   const [state, setState] = useState<{ hits?: GeoHit[]; error?: string; busy?: boolean }>({});
+  // the point the box last sent to the map: once the point moves elsewhere (map click, city, coordinates),
+  // the place name no longer describes it and the box is emptied. State adjusted during render.
+  const [sent, setSent] = useState<string | null>(null);
+  const here = `${point[0]},${point[1]}`;
+  if (sent !== null && sent !== here) {
+    setSent(null);
+    setQ("");
+    setState({});
+  }
+
+  function pick(h: GeoHit) {
+    setQ(h.name);
+    setState({});
+    setSent(`${round5(h.lat)},${round5(h.lon)}`);
+    onPick(h.lat, h.lon);
+  }
 
   async function find(e: React.FormEvent) {
     e.preventDefault();
@@ -345,8 +363,8 @@ function PlaceSearch({ onPick }: { onPick: (lat: number, lon: number) => void })
     setState({ busy: true });
     try {
       const hits = await getJSON<GeoHit[]>(apiPath("/geocode", { q: q.trim() }));
-      if (hits.length === 1) onPick(hits[0].lat, hits[0].lon);
-      setState({ hits });
+      if (hits.length === 1) pick(hits[0]);
+      else setState({ hits });
     } catch (err) {
       setState({ error: (err as Error).message });
     }
@@ -374,7 +392,7 @@ function PlaceSearch({ onPick }: { onPick: (lat: number, lon: number) => void })
             <li key={`${h.name}${h.lat}${h.lon}`}>
               <button
                 type="button"
-                onClick={() => onPick(h.lat, h.lon)}
+                onClick={() => pick(h)}
                 className="w-full rounded px-1.5 py-1 text-left text-xs hover:bg-slate-100"
               >
                 <span className="font-medium text-slate-800">{h.name}</span> <span className="text-slate-500">{h.detail}</span>

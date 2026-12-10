@@ -11,8 +11,8 @@ taught by Asst. Prof. Padmaraj Nidagundi.
 
 | Who | Did |
 |---|---|
-| Geoffroy-Junior Gankoue-Dzon | ingestion, cleaning, feature joins, database, API, front end, deployment |
-| Meganath Nandhakumar | EDA, clustering, the two ML models, STATS20 label tables |
+| Geoffroy-Junior Gankoue-Dzon | ingestion, cleaning, feature joins, the severity and forecast models, database, API, front end, deployment |
+| Meganath Nandhakumar | EDA, clustering, STATS20 label tables |
 
 ![Hotspot map: 10,915 hotspots coloured by risk level over a heatmap of all collisions](docs/map.webp)
 
