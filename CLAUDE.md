@@ -21,8 +21,8 @@ all of it through an interactive map and dashboards.
 
 | Who | Owns |
 |---|---|
-| Geoffroy-Junior Gankoue-Dzon | ingestion, cleaning, feature joins, database, backend, front end, deployment |
-| Meganath Nandhakumar | EDA, clustering, the two ML models, STATS20 label tables |
+| Geoffroy-Junior Gankoue-Dzon | ingestion, cleaning, feature joins, the severity and forecast models, database, backend, front end, deployment |
+| Meganath Nandhakumar | EDA, clustering, STATS20 label tables |
 
 ## Data
 
